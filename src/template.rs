@@ -749,7 +749,7 @@ const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 /// | `max_length` | a text of at most this many code points, 0 to 65,536, and 8,192 where it is not set |
 /// | `max_level` | a template of at most this level, 1 to 4, and 4 where it is not set |
 ///
-/// The length is judged first, before any character is read, and a text of a length the options
+/// The length is judged first, before the text is parsed, and a text of a length the options
 /// refuse is refused for that, whatever else is wrong with it. The level is judged once the text is
 /// a template. A length is a limit on a text that is read: an expansion is written, and is not
 /// limited. Options make no parser where `max_level` is outside 1 to 4, `max_length` is above

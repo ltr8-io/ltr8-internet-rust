@@ -513,7 +513,7 @@ const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 ///
 /// Each option is unset until it is given. The length is the code points of the text as it is
 /// written, a `%C3%A9` counting six and an `é` one, each ill-formed subpart of UTF-8 counting one
-/// (Unicode section 3.9), and is judged first, before any character is read: a text of a length
+/// (Unicode section 3.9), and is judged first, before the text is parsed: a text of a length
 /// the options refuse is refused for that, whatever else is wrong with it. The options on the
 /// reference are judged once the text is one, in the order of the table, and the first that is
 /// broken is named. A reference of no scheme is refused by `schemes`.

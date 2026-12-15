@@ -107,9 +107,10 @@ permanent. The steps are not written yet.
 ## Conventions
 
 - Two dependencies, ltr8-unicode-units and ltr8-unicode-identifier, and `serde_json` the only
-  dev-dependency, at 1.0.30, the oldest that is tested. `#![no_std]` with `alloc`, and no unsafe code, which `src/lib.rs` forbids
-  by a line a test requires (`the_library_forbids_unsafe_code_by_its_own_line`). `Cargo.toml` denies
-  it elsewhere, and `tests/allocations.rs` alone allows it, for an allocator that counts.
+  dev-dependency, at 1.0.30, the oldest that is tested. `#![no_std]` with `alloc`, and no unsafe
+  code, which `src/lib.rs` forbids by a line a test requires
+  (`the_library_forbids_unsafe_code_by_its_own_line`). `Cargo.toml` denies it elsewhere, and
+  `tests/allocations.rs` alone allows it, for an allocator that counts.
 - **A comment says why, never what.** Present tense, current contract: no dates, no "used to", no
   "no longer".
 - A behaviour is pinned by a test that asserts results exactly: the whole answer.
