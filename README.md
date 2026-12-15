@@ -99,7 +99,7 @@ default is the same as one left out.
 ## What was read
 
 The library was written from the hub's contract, at commit
-`c1226d8d99d303e2a519638c8dd2061b77ff0880`, and its conformance suite of 8,579 cases. The
+`6fc2193ce659efd3212f7f44c288e628ce1139a9`, and its conformance suite of 8,597 cases. The
 standards were not read in full by the author of this port: what the library claims of RFC 3986,
 RFC 3987, RFC 6570, RFC 4291, RFC 4632, RFC 9542, RFC 5322, RFC 6531, RFC 3492, RFC 5890 to
 RFC 5894 and RFC 5892 is what the hub's contract states of them and what the suite holds, and the
@@ -163,7 +163,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## What the suite runs
 
-8,579 cases in 40 families: 8,451 run and pass, and 128 are skipped for a capability the port
+8,597 cases in 40 families: 8,469 run and pass, and 128 are skipped for a capability the port
 lacks. A Rust `str` holds no lone surrogate, so the 114 cases of `lone_surrogates` (and the 5 of
 `NOT_UNICODE`) are skipped, and so are the 14 of `other_family_network`, which asks for an address
 of the one family from a network of the other, which this port's types do not hold. 20 cases state
