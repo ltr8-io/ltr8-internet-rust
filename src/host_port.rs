@@ -13,6 +13,8 @@ use crate::text::Stack;
 /// Why a text is refused as a host and port, judged in this order: the delimiters, the host, the
 /// port's characters, the port's value.
 ///
+/// A minor version may add a reason; a caller that matches every reason keeps a default arm.
+///
 /// `#[non_exhaustive]`: a `match` outside the crate has an arm for what a later version adds.
 ///
 /// ```

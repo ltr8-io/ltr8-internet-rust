@@ -34,8 +34,11 @@ macro_rules! code_enum {
     ) => {
         $(#[$meta])*
         #[doc = ""]
-        #[doc = concat!("`#[non_exhaustive]`: a `match` outside the crate has an arm for what a later")]
-        #[doc = "version adds. Each of these compiles, and the second does not:"]
+        #[doc = "A minor version may add a member; a caller that matches every member keeps a"]
+        #[doc = "default arm."]
+        #[doc = ""]
+        #[doc = "`#[non_exhaustive]`: a `match` outside the crate has an arm for the rest. Each of"]
+        #[doc = "these compiles, and the second does not:"]
         #[doc = ""]
         #[doc = "```"]
         #[doc = concat!("use ltr8_internet::", stringify!($name), ";")]

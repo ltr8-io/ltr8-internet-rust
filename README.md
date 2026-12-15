@@ -92,7 +92,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 A text is anything that gives its bytes (`T: AsRef<[u8]> + ?Sized`), and an index counts bytes. The
 text may be no UTF-8: an octet that is none is refused where it stands, as any other character
 that the text may not hold there is. Every reason has a stable `code()` and a `name()`, and every
-public enum is `#[non_exhaustive]`. The parsers of a family of
+public enum is `#[non_exhaustive]`. A minor version may add a reason or a constraint; a caller
+that matches every one keeps a default arm. The parsers of a family of
 options are values: parsers made of the same options once resolved are equal, and a setter at its
 default is the same as one left out.
 
