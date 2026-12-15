@@ -1033,7 +1033,7 @@ const FAMILIES: [(&str, usize); 40] = [
     ("eui", 225),
     ("eui-written", 14),
     ("host", 115),
-    ("host-name-idna", 504),
+    ("host-name-idna", 517),
     ("host-name-ldh", 160),
     ("host-patterns", 521),
     ("host-port", 188),
@@ -1046,7 +1046,7 @@ const FAMILIES: [(&str, usize); 40] = [
     ("mailbox-options", 292),
     ("module-tables", 53),
     ("octets", 1463),
-    ("punycode", 182),
+    ("punycode", 183),
     ("reference-options", 163),
     ("reference-structure", 214),
     ("rfc3492", 44),
@@ -1055,8 +1055,8 @@ const FAMILIES: [(&str, usize); 40] = [
     ("rfc6570", 303),
     ("sampled", 165),
     ("uri-characters", 293),
-    ("uri-template", 547),
-    ("uri-template-expansion", 427),
+    ("uri-template", 550),
+    ("uri-template-expansion", 428),
     ("uri-template-options", 92),
     ("uritemplate-test", 145),
 ];
@@ -1070,16 +1070,16 @@ const FORMATS: [(&str, usize); 17] = [
     ("eui48", 257),
     ("eui64", 214),
     ("host", 270),
-    ("host-name", 1166),
+    ("host-name", 1179),
     ("host-port", 536),
     ("ipv4", 412),
     ("ipv6", 507),
     ("iri-reference", 962),
     ("mailbox", 962),
-    ("punycode", 195),
+    ("punycode", 196),
     ("uri-reference", 891),
-    ("uri-template", 951),
-    ("uri-template-expansion", 666),
+    ("uri-template", 954),
+    ("uri-template-expansion", 667),
 ];
 
 #[test]
@@ -1154,7 +1154,7 @@ fn the_port_answers_every_case() {
     );
     assert_eq!(
         (suite.files, suite.cases.len(), ran, skipped),
-        (40, 8579, 8451, 128)
+        (40, 8597, 8469, 128)
     );
     // The README's table of capabilities is held to the cases that mark each: a declaration that
     // marks no case, or a skip that none marks, is a failure.
