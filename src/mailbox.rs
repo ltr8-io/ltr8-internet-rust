@@ -8,6 +8,8 @@ use core::error::Error;
 use core::fmt;
 use core::str::FromStr;
 
+use ltr8_unicode_units::{is_longer_than_code_points_bytes, is_shorter_than_code_points_bytes};
+
 use crate::error::{BuildError, code_enum, refusal_error};
 use crate::host_name::{self, Forms};
 use crate::text::{Chars, is_surrogate};
@@ -84,10 +86,10 @@ refusal_error! {
 
 type Fault = (MailboxReason, Option<usize>);
 
-/// 1,024 octets, the longest text that a read admits where `allow_dot_atom_domain` is set and no
-/// `max_length` is.
+/// 1,024 code points, the longest text that a read admits where `allow_dot_atom_domain` is set and
+/// no `max_length` is.
 const MAX_LENGTH: usize = 1024;
-/// 8,192 octets, the most that `max_length` may be: eight times the default.
+/// 8,192 code points, the most that `max_length` may be: eight times the default.
 const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 /// RFC 5321 section 4.5.3.1.1.
 const LOCAL_PART_MAX: usize = 64;
@@ -234,8 +236,8 @@ impl FromStr for Mailbox {
 /// |---|---|
 /// | `allow_dot_atom_domain` | where `true`, a domain of any `dot-atom-text`, and neither side's own limit |
 /// | `allow_internationalized` | where `true`, RFC 6531's mailbox: any character beyond ASCII but a surrogate in an `atext`, and U-labels in a host name domain |
-/// | `min_length` | with `allow_dot_atom_domain`, a text of at least this many octets of UTF-8 |
-/// | `max_length` | with `allow_dot_atom_domain`, a text of at most this many octets, 1 to 8,192, 1,024 where it is not set |
+/// | `min_length` | with `allow_dot_atom_domain`, a text of at least this many code points |
+/// | `max_length` | with `allow_dot_atom_domain`, a text of at most this many code points, 1 to 8,192, 1,024 where it is not set |
 ///
 /// The length is judged first, before any character is read, and a text of a length the options
 /// refuse is refused for that, whatever else is wrong with it. The two lengths have no meaning
@@ -314,7 +316,7 @@ impl MailboxParser {
     }
 
     fn read(&self, t: &[u8]) -> Result<usize, MailboxError> {
-        if let Some(constraint) = self.length_violation(t.len()) {
+        if let Some(constraint) = self.length_violation(t) {
             return Err(MailboxError::Constraint { constraint });
         }
         scan(
@@ -325,16 +327,19 @@ impl MailboxParser {
         .map_err(|(reason, index)| MailboxError::Syntax { reason, index })
     }
 
-    /// The option that a length breaks, `min_length` first. It is given the length and no octet of
-    /// the text, so a text of any size costs the same. Where `allow_dot_atom_domain` is not set no
-    /// length is judged.
-    fn length_violation(&self, length: usize) -> Option<MailboxConstraint> {
+    /// The option that a length breaks, `min_length` first, in code points. A text of `n` octets is
+    /// of `n / 4` to `n` code points, so the length settles most texts and the rest is read no
+    /// further than the limit. Where `allow_dot_atom_domain` is not set no length is judged.
+    fn length_violation(&self, text: &[u8]) -> Option<MailboxConstraint> {
         if self.allow_dot_atom_domain != Some(true) {
             return None;
         }
-        if self.min_length.is_some_and(|least| length < least) {
+        if self
+            .min_length
+            .is_some_and(|least| is_shorter_than_code_points_bytes(text, least))
+        {
             Some(MailboxConstraint::MinLength)
-        } else if length > self.max_length.unwrap_or(MAX_LENGTH) {
+        } else if is_longer_than_code_points_bytes(text, self.max_length.unwrap_or(MAX_LENGTH)) {
             Some(MailboxConstraint::MaxLength)
         } else {
             None
@@ -356,16 +361,16 @@ impl MailboxParserBuilder {
         self
     }
 
-    /// Admits a text of at least this many octets of UTF-8, with `allow_dot_atom_domain`.
-    pub const fn min_length(mut self, octets: usize) -> Self {
-        self.parser.min_length = Some(octets);
+    /// Admits a text of at least this many code points, with `allow_dot_atom_domain`.
+    pub const fn min_length(mut self, code_points: usize) -> Self {
+        self.parser.min_length = Some(code_points);
         self
     }
 
-    /// Admits a text of at most this many octets of UTF-8, 1 to 8,192, with
+    /// Admits a text of at most this many code points, 1 to 8,192, with
     /// `allow_dot_atom_domain`.
-    pub const fn max_length(mut self, octets: usize) -> Self {
-        self.parser.max_length = Some(octets);
+    pub const fn max_length(mut self, code_points: usize) -> Self {
+        self.parser.max_length = Some(code_points);
         self
     }
 

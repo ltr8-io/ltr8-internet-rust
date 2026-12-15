@@ -7,6 +7,8 @@ use alloc::vec::Vec;
 use core::error::Error;
 use core::fmt;
 
+use ltr8_unicode_units::{is_longer_than_code_points_bytes, is_shorter_than_code_points_bytes};
+
 use crate::error::{BuildError, at, code_enum, refusal_error};
 use crate::iri::{is_sub_delim, is_ucs_or_private, is_unreserved};
 use crate::text::{decode, hex_value};
@@ -190,11 +192,11 @@ type Fault = (UriTemplateReason, usize);
 /// all that a question of whether needs, and recorded in a second into room made for them.
 enum Names {
     Count(usize),
-    Record(Vec<u16>),
+    Record(Vec<u32>),
 }
 
 impl Names {
-    fn push(&mut self, start: u16) {
+    fn push(&mut self, start: u32) {
         match self {
             Self::Count(count) => *count += 1,
             Self::Record(names) => names.push(start),
@@ -266,7 +268,7 @@ fn expression(t: &[u8], mut i: usize, to: usize, names: &mut Names) -> Result<u8
         if needs {
             return Err((UriTemplateReason::VariableName, dot.unwrap_or(i)));
         }
-        names.push(start as u16);
+        names.push(start as u32);
         count += 1;
         let mut modified = false;
         if i < to && t[i] == b':' {
@@ -342,8 +344,8 @@ fn scan(t: &[u8], names: &mut Names) -> Result<u8, Fault> {
 
 /// Where the name that starts at `start` ends: a name is followed by what an expression says next,
 /// and none of a name's own characters is one of these.
-fn name_end(t: &[u8], start: u16) -> usize {
-    let start = usize::from(start);
+fn name_end(t: &[u8], start: u32) -> usize {
+    let start = start as usize;
     t[start..]
         .iter()
         .position(|b| matches!(b, b',' | b':' | b'*' | b'}'))
@@ -351,15 +353,16 @@ fn name_end(t: &[u8], start: u16) -> usize {
 }
 
 /// What marks the place of a name that an earlier one repeats. A name starts before the last octet
-/// of a text of at most 65,536, so no name stands there.
-const REPEAT: u16 = u16::MAX;
+/// of a text of at most 262,144, which is 65,536 code points of four octets, so no name stands
+/// there.
+const REPEAT: u32 = u32::MAX;
 
 /// The names of the template in the order of their first use, each once, in room for them alone.
-fn first_uses(t: &[u8], mut names: Vec<u16>) -> Box<[u16]> {
-    let name = |&start: &u16| &t[usize::from(start)..name_end(t, start)];
+fn first_uses(t: &[u8], mut names: Vec<u32>) -> Box<[u32]> {
+    let name = |&start: &u32| &t[start as usize..name_end(t, start)];
     if names.len() > 1 {
-        // The places are of 16 bits, and so are the order that sorts them and the place of a name
-        // that repeats another, which is marked in the list itself.
+        // The places are of 32 bits. The order that sorts them is of 16: a name is at least one
+        // character and a separator, so a text of 65,536 code points has fewer than 65,536 of them.
         let mut order: Vec<u16> = (0..names.len() as u16).collect();
         // A stable sort keeps the earlier of two equal names first, and the later is the repeat.
         order.sort_by(|&a, &b| name(&names[usize::from(a)]).cmp(name(&names[usize::from(b)])));
@@ -399,13 +402,13 @@ fn first_uses(t: &[u8], mut names: Vec<u16>) -> Box<[u16]> {
 pub struct UriTemplate {
     text: Box<str>,
     level: u8,
-    /// Where each name starts in the text, once. A text is at most 65,536 octets and a name starts
-    /// before its last, so a start fits 16 bits, and the name ends where the text next says.
-    variables: Box<[u16]>,
+    /// Where each name starts in the text, once. A text is at most 65,536 code points, which is
+    /// 262,144 octets, so a start fits 32 bits, and the name ends where the text next says.
+    variables: Box<[u32]>,
 }
 
 impl UriTemplate {
-    /// Reads a URI Template with no option: a text of at most 8,192 octets, of any level.
+    /// Reads a URI Template with no option: a text of at most 8,192 code points, of any level.
     ///
     /// A text is anything that gives its bytes, a `str` or octets that may be no UTF-8, and an
     /// index counts bytes.
@@ -413,7 +416,7 @@ impl UriTemplate {
     /// # Errors
     ///
     /// The text is no URI Template, with the [`UriTemplateReason`] and its index, or it is longer
-    /// than 8,192 octets.
+    /// than 8,192 code points.
     pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, UriTemplateError> {
         UriTemplateParser::ANY.parse(text)
     }
@@ -501,7 +504,7 @@ impl UriTemplate {
 #[derive(Debug, Clone)]
 pub struct Variables<'a> {
     text: &'a str,
-    names: core::slice::Iter<'a, u16>,
+    names: core::slice::Iter<'a, u32>,
 }
 
 impl<'a> Iterator for Variables<'a> {
@@ -509,7 +512,7 @@ impl<'a> Iterator for Variables<'a> {
 
     fn next(&mut self) -> Option<&'a str> {
         let &start = self.names.next()?;
-        Some(&self.text[usize::from(start)..name_end(self.text.as_bytes(), start)])
+        Some(&self.text[start as usize..name_end(self.text.as_bytes(), start)])
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -733,17 +736,17 @@ fn expand_expression(
     Ok(())
 }
 
-/// 8,192 octets of UTF-8, the longest text that a read admits where no option says otherwise.
+/// 8,192 code points, the longest text that a read admits where no option says otherwise.
 const MAX_LENGTH: usize = 8192;
-/// 65,536 octets, the most that `max_length` may be: eight times the default.
+/// 65,536 code points, the most that `max_length` may be: eight times the default.
 const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 
 /// A reader of URI Templates, whose options limit the length of the text and the level.
 ///
 /// | Option | Admits |
 /// |---|---|
-/// | `min_length` | a text of at least this many octets of UTF-8, 0 or more |
-/// | `max_length` | a text of at most this many octets, 0 to 65,536, and 8,192 where it is not set |
+/// | `min_length` | a text of at least this many code points, 0 or more |
+/// | `max_length` | a text of at most this many code points, 0 to 65,536, and 8,192 where it is not set |
 /// | `max_level` | a template of at most this level, 1 to 4, and 4 where it is not set |
 ///
 /// The length is judged first, before any character is read, and a text of a length the options
@@ -835,7 +838,7 @@ impl UriTemplateParser {
     }
 
     fn read(&self, t: &[u8], names: &mut Names) -> Result<u8, UriTemplateError> {
-        if let Some(constraint) = self.length_violation(t.len()) {
+        if let Some(constraint) = self.length_violation(t) {
             return Err(UriTemplateError::Constraint { constraint });
         }
         let level =
@@ -846,12 +849,16 @@ impl UriTemplateParser {
         }
     }
 
-    /// The option that a length breaks, `min_length` first. It is given the length and no octet of
-    /// the text, so a text of any size costs the same.
-    fn length_violation(&self, length: usize) -> Option<UriTemplateConstraint> {
-        if self.min_length.is_some_and(|least| length < least) {
+    /// The option that a length breaks, `min_length` first, in code points. A text of `n` octets is
+    /// of `n / 4` to `n` code points, so the length settles most texts and the rest is read no
+    /// further than the limit.
+    fn length_violation(&self, text: &[u8]) -> Option<UriTemplateConstraint> {
+        if self
+            .min_length
+            .is_some_and(|least| is_shorter_than_code_points_bytes(text, least))
+        {
             Some(UriTemplateConstraint::MinLength)
-        } else if length > self.max_length.unwrap_or(MAX_LENGTH) {
+        } else if is_longer_than_code_points_bytes(text, self.max_length.unwrap_or(MAX_LENGTH)) {
             Some(UriTemplateConstraint::MaxLength)
         } else {
             None
@@ -875,15 +882,15 @@ impl UriTemplateParser {
 }
 
 impl UriTemplateParserBuilder {
-    /// Admits a text of at least this many octets of UTF-8.
-    pub const fn min_length(mut self, octets: usize) -> Self {
-        self.parser.min_length = Some(octets);
+    /// Admits a text of at least this many code points.
+    pub const fn min_length(mut self, code_points: usize) -> Self {
+        self.parser.min_length = Some(code_points);
         self
     }
 
-    /// Admits a text of at most this many octets of UTF-8, which is 0 to 65,536.
-    pub const fn max_length(mut self, octets: usize) -> Self {
-        self.parser.max_length = Some(octets);
+    /// Admits a text of at most this many code points, which is 0 to 65,536.
+    pub const fn max_length(mut self, code_points: usize) -> Self {
+        self.parser.max_length = Some(code_points);
         self
     }
 

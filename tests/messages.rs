@@ -106,6 +106,53 @@ fn a_refusal_shows_nothing_of_the_text() {
     assert!(shown > 100, "{shown}");
 }
 
+/// A text of octets that are no UTF-8 is refused with a reason and an index, and nothing of the
+/// octets: no `U+` name, no escape, no replacement character and no cause.
+#[test]
+fn a_refusal_of_ill_formed_octets_shows_nothing_of_them() {
+    let texts: [&[u8]; 6] = [
+        b"a.\xE2\x82.example",
+        b"\xF0\x9F\x98",
+        b"a@\xE2\x82",
+        b"s:/\xE2\x82\xF0\x9F\x98 x",
+        b"{\xE2\x82}",
+        b"xn--\xF0\x9F\x98",
+    ];
+    let mut shown = 0;
+    for text in texts {
+        macro_rules! check {
+            ($read:expr) => {
+                if let Err(error) = $read {
+                    for shown_form in [
+                        error.to_string(),
+                        format!("{error:?}"),
+                        format!("{error:#?}"),
+                    ] {
+                        assert!(
+                            !shown_form.contains("U+")
+                                && !shown_form.contains("\\x")
+                                && !shown_form.contains('\u{FFFD}')
+                                && !shown_form.contains("0xE2")
+                                && !shown_form.contains("0xe2"),
+                            "{shown_form}"
+                        );
+                    }
+                    assert!(Error::source(&error).is_none());
+                    shown += 1;
+                }
+            };
+        }
+        check!(HostName::parse(text));
+        check!(HostPort::parse(text));
+        check!(Mailbox::parse(text));
+        check!(Iri::parse_uri(text));
+        check!(Iri::parse_iri(text));
+        check!(UriTemplate::parse(text));
+        check!(decode_punycode(text));
+    }
+    assert!(shown > 30, "{shown}");
+}
+
 /// A refusal says its reason and its place in bytes, and the option that it names, in the words
 /// that this test holds, so that a message does not change unseen.
 #[test]
@@ -224,7 +271,7 @@ fn every_reason_and_every_option_has_a_name_of_its_own() {
 }
 
 #[test]
-fn a_length_refusal_says_octets_of_utf8_and_names_no_place() {
+fn a_length_refusal_says_code_points_and_names_no_place() {
     let parser = ltr8_internet::IriParser::iri_builder()
         .max_length(10)
         .build()
@@ -234,7 +281,7 @@ fn a_length_refusal_says_octets_of_utf8_and_names_no_place() {
             .parse("http://example.com/abc")
             .unwrap_err()
             .to_string(),
-        "more octets of UTF-8 than the max_length option admits"
+        "more code points than the max_length option admits"
     );
     let parser = ltr8_internet::IriParser::iri_builder()
         .min_length(30)
@@ -242,6 +289,6 @@ fn a_length_refusal_says_octets_of_utf8_and_names_no_place() {
         .unwrap();
     assert_eq!(
         parser.parse("http://e.com/").unwrap_err().to_string(),
-        "fewer octets of UTF-8 than the min_length option admits"
+        "fewer code points than the min_length option admits"
     );
 }

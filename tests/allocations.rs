@@ -99,12 +99,12 @@ fn a_kept_text_is_one_allocation_of_exactly_its_size() {
     let (template, count) = counted(|| UriTemplate::parse("x"));
     assert_eq!(template.unwrap().variables().count(), 0);
     assert_eq!(count, (1, 0, 1));
-    // The text, 3 octets, and the place of 1 name, of 2 octets. The names are counted in one read
+    // The text, 3 octets, and the place of 1 name, of 4 octets. The names are counted in one read
     // and their places recorded in room made for them in the next, which is kept as it is.
     let (template, count) = counted(|| UriTemplate::parse("{a}"));
     assert_eq!(template.unwrap().variables().count(), 1);
-    assert_eq!(count, (2, 0, 3 + 2));
-    // 9 octets of text; the places of 3 names, of 2 octets each, held while they are ordered, with
+    assert_eq!(count, (2, 0, 3 + 4));
+    // 9 octets of text; the places of 3 names, of 4 octets each, held while they are ordered, with
     // their order, of 2 octets each; then 2 places are kept, which is the one allocation more, and
     // the repeat is marked in the places and in no list of its own.
     let (template, count) = counted(|| UriTemplate::parse("{a}{b}{a}"));
@@ -112,12 +112,12 @@ fn a_kept_text_is_one_allocation_of_exactly_its_size() {
         template.unwrap().variables().collect::<Vec<_>>(),
         ["a", "b"]
     );
-    assert_eq!(count, (4, 0, 9 + 6 + 6 + 4));
+    assert_eq!(count, (4, 0, 9 + 12 + 6 + 8));
     // No repeat keeps the places that were made, which are as many as the names, as they are, and
     // the order is the one allocation that is not kept.
     let (template, count) = counted(|| UriTemplate::parse("{a}{b}"));
     assert_eq!(template.unwrap().variables().count(), 2);
-    assert_eq!(count, (3, 0, 6 + 4 + 4));
+    assert_eq!(count, (3, 0, 6 + 8 + 4));
 }
 
 /// A value that a host's own type holds allocates nothing, and so does the question of whether a

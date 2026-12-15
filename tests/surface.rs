@@ -260,10 +260,11 @@ fn the_idna_property_of_a_character_and_the_version_are_asked() {
     assert_eq!(IdnaProperty::PValid.name(), "PVALID");
 }
 
-/// The library depends on ltr8-unicode-identifier and on what it brings, and on nothing else.
-/// The dependency is a commit of its repository until it is released.
+/// The library depends on ltr8-unicode-units and on ltr8-unicode-identifier, and on what they
+/// bring, and on nothing else. The second is a commit of its repository until it is released.
+/// ltr8-unicode-units brings nothing.
 #[test]
-fn the_library_depends_on_ltr8_unicode_identifier_and_what_it_brings_alone() {
+fn the_library_depends_on_the_ltr8_unicode_libraries_and_what_they_bring_alone() {
     let manifest = include_str!("../Cargo.toml");
     assert!(!manifest.contains("[build-dependencies"));
     let section = manifest
@@ -275,12 +276,13 @@ fn the_library_depends_on_ltr8_unicode_identifier_and_what_it_brings_alone() {
         .lines()
         .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
         .collect();
-    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines[0], "ltr8-unicode-units = \"1.0\"");
     assert!(
-        lines[0].starts_with("ltr8-unicode-identifier = "),
+        lines[1].starts_with("ltr8-unicode-identifier = "),
         "{lines:?}"
     );
-    assert!(lines[0].contains("rev = \""), "{lines:?}");
+    assert!(lines[1].contains("rev = \""), "{lines:?}");
     // The lock lists dev-dependencies too, which are the one that reads the suite and what it
     // brings. What the dependency brings is what the lock gives for it.
     let lock = include_str!("../Cargo.lock");
@@ -305,11 +307,15 @@ fn the_library_depends_on_ltr8_unicode_identifier_and_what_it_brings_alone() {
         ours,
         BTreeSet::from([
             "ltr8-unicode-identifier".to_owned(),
+            "ltr8-unicode-units".to_owned(),
             "serde_json".to_owned()
         ])
     );
     let mut brought = BTreeSet::new();
-    let mut open = vec!["ltr8-unicode-identifier".to_owned()];
+    let mut open = vec![
+        "ltr8-unicode-identifier".to_owned(),
+        "ltr8-unicode-units".to_owned(),
+    ];
     while let Some(name) = open.pop() {
         for dependency in dependencies(&name) {
             if brought.insert(dependency.clone()) {
@@ -326,6 +332,7 @@ fn the_library_depends_on_ltr8_unicode_identifier_and_what_it_brings_alone() {
         "the dependency brings {brought:?}"
     );
     assert!(brought.contains("unicode-normalization"));
+    assert!(dependencies("ltr8-unicode-units").is_empty());
 }
 
 #[test]

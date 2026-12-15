@@ -66,8 +66,9 @@ with wrong answers in it and fails unless the reader fails and names each one: t
 
 **The dependency.** `ltr8-unicode-identifier` is a git dependency at a commit, since it is not yet
 released. It **moves to its released version before this port is released**, and `Cargo.lock`
-moves with it. The test of the dependency allows that crate and what it brings,
-`unicode-normalization`, `tinyvec` and `tinyvec_macros`, and nothing else.
+moves with it. `ltr8-unicode-units` is the released `1.0` from crates.io. The test of the
+dependencies allows those crates and what they bring, `unicode-normalization`, `tinyvec` and
+`tinyvec_macros`, and nothing else.
 
 **Time and memory are searched for, and no test holds a clock.** `examples/search.rs` tries shapes
 of text for each format, prints time and the peak of memory as a multiple of the text's octets, and
@@ -105,8 +106,8 @@ permanent. The steps are not written yet.
 
 ## Conventions
 
-- One dependency, ltr8-unicode-identifier, and `serde_json` the only dev-dependency, at 1.0.30, the
-  oldest that is tested. `#![no_std]` with `alloc`, and no unsafe code, which `src/lib.rs` forbids
+- Two dependencies, ltr8-unicode-units and ltr8-unicode-identifier, and `serde_json` the only
+  dev-dependency, at 1.0.30, the oldest that is tested. `#![no_std]` with `alloc`, and no unsafe code, which `src/lib.rs` forbids
   by a line a test requires (`the_library_forbids_unsafe_code_by_its_own_line`). `Cargo.toml` denies
   it elsewhere, and `tests/allocations.rs` alone allows it, for an allocator that counts.
 - **A comment says why, never what.** Present tense, current contract: no dates, no "used to", no
@@ -124,14 +125,16 @@ permanent. The steps are not written yet.
 
 Each is easy to break silently; the test that holds it is named.
 
-- **Every case of the hub's suite runs and passes, but the 128 of a capability the port lacks**
+- **Every case of the hub's suite runs and passes, but the 130 of a capability the port lacks**
   (`lone_surrogates`, `NOT_UNICODE`, `other_family_network`). The counts are asserted by family, by
   format, by capability and in all (`the_port_answers_every_case`). The 20 cases of an option no
   Rust type holds run as refusals of the options. A suite not fetched fails
   (`a_suite_that_is_not_fetched_fails`), and a wrong answer is found (`scripts/test-planted.sh`).
-- **The length is judged first, in octets of UTF-8**, a reference and a template at 8,192 and
-  65,536, a mailbox at 1,024 and 8,192, Punycode at 256 and a host name at 63 and 253
-  (`tests/limits.rs`, five tests, each at its size and one more).
+- **The length is judged first, in code points**, each ill-formed subpart of UTF-8 one, by
+  ltr8-unicode-units: a reference and a template at 8,192 and 65,536, a mailbox at 1,024 and 8,192
+  and Punycode at 256. A label of 63, a host name of 253 and a local part of 64 stay octets
+  (`tests/limits.rs`, five tests, each at its size and one more, with characters of two, three and
+  four octets and the subparts `E2 82` and `F0 9F 98`).
 - **A read of a host name keeps one allocation, of exactly the size it keeps**, and a template, a
   reference and a mailbox the text and nothing more; a refusal and `is_valid` allocate nothing
   (`tests/allocations.rs`, which counts allocations and bytes exactly).
@@ -148,13 +151,17 @@ Each is easy to break silently; the test that holds it is named.
 - **The rules the suite leaves to the library are each held by a text of its own**: ZWNJ before a
   right-joining letter, Bidi rules 5 and 6, Punycode overflow, and the first-use order of the names
   of a template past 20 (`tests/idna_rules.rs`).
-- **A length refusal says octets of UTF-8**
-  (`a_length_refusal_says_octets_of_utf8_and_names_no_place`).
+- **A refusal of octets that are no UTF-8 shows nothing of them**, no `U+` name, escape or
+  replacement character (`a_refusal_of_ill_formed_octets_shows_nothing_of_them`).
+- **A length refusal says code points, and states no limit**: the error holds the option and no
+  number, and a field for one would be public
+  (`a_length_refusal_says_code_points_and_names_no_place`).
 - **Every read agrees with a second reading** that knows no line of the library: the standard
   library's address readers, bounds of networks, round trips of Punycode and of names, and random
   octets that must never panic (`tests/second_reading.rs`).
-- **The decoder of octets reads as `core::str` does**, a bad octet being the code `0xD800 + octet`
-  (unit tests of `src/text.rs`, three, each against the standard library).
+- **The decoder of octets reads as `core::str` does**, an ill-formed subpart being one character of
+  the code `0xD800 + its first octet`, of the size ltr8-unicode-units gives it (unit tests of
+  `src/text.rs`, four, three against the standard library).
 - **The library's IDNA property of every code point agrees with the hub's derivation** but on a
   code point assigned after the derivation's Unicode, 15.1 against the library's 18.0
   (`scripts/check-idna-table.py`, a step of CI).
@@ -168,6 +175,7 @@ Each is easy to break silently; the test that holds it is named.
   (`the_types_are_send_sync_unwind_safe_and_debug`), every refusal is an error with no source
   (`every_error_is_an_error`) and a read gives the library's one error and does not wrap it
   (`a_read_gives_the_value_or_the_error_itself`).
-- **The only dependency is ltr8-unicode-identifier and what it brings**
-  (`the_library_depends_on_ltr8_unicode_identifier_and_what_it_brings_alone`), and the library
-  needs no standard library: CI builds for `thumbv7m-none-eabi`.
+- **The only dependencies are ltr8-unicode-units and ltr8-unicode-identifier, and what they
+  bring** (`the_library_depends_on_the_ltr8_unicode_libraries_and_what_they_bring_alone`), and the
+  library needs no standard library but `alloc`, which ltr8-unicode-units needs too
+  (ltr8-io/ltr8-unicode-units#30): CI builds for `thumbv7m-none-eabi`.

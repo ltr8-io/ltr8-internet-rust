@@ -1032,23 +1032,23 @@ const FAMILIES: [(&str, usize); 40] = [
     ("cidr-written", 11),
     ("eui", 225),
     ("eui-written", 14),
-    ("host", 115),
-    ("host-name-idna", 517),
+    ("host", 117),
+    ("host-name-idna", 524),
     ("host-name-ldh", 160),
     ("host-patterns", 521),
     ("host-port", 188),
     ("host-port-options", 186),
     ("ipv4", 208),
-    ("ipv6", 216),
+    ("ipv6", 223),
     ("ipv6-written", 98),
     ("iri-characters", 410),
     ("mailbox", 160),
-    ("mailbox-options", 292),
+    ("mailbox-options", 304),
     ("module-tables", 53),
-    ("octets", 1463),
-    ("punycode", 183),
+    ("octets", 1491),
+    ("punycode", 188),
     ("reference-options", 163),
-    ("reference-structure", 214),
+    ("reference-structure", 216),
     ("rfc3492", 44),
     ("rfc3986", 140),
     ("rfc3987", 32),
@@ -1069,15 +1069,15 @@ const FORMATS: [(&str, usize); 17] = [
     ("cidr6-network", 89),
     ("eui48", 257),
     ("eui64", 214),
-    ("host", 270),
-    ("host-name", 1179),
+    ("host", 286),
+    ("host-name", 1200),
     ("host-port", 536),
     ("ipv4", 412),
-    ("ipv6", 507),
-    ("iri-reference", 962),
-    ("mailbox", 962),
-    ("punycode", 196),
-    ("uri-reference", 891),
+    ("ipv6", 514),
+    ("iri-reference", 963),
+    ("mailbox", 974),
+    ("punycode", 201),
+    ("uri-reference", 892),
     ("uri-template", 954),
     ("uri-template-expansion", 667),
 ];
@@ -1154,15 +1154,15 @@ fn the_port_answers_every_case() {
     );
     assert_eq!(
         (suite.files, suite.cases.len(), ran, skipped),
-        (40, 8597, 8469, 128)
+        (40, 8660, 8530, 130)
     );
     // The README's table of capabilities is held to the cases that mark each: a declaration that
     // marks no case, or a skip that none marks, is a failure.
     assert_eq!(
         suite.capabilities,
         BTreeMap::from([
-            ("lone_surrogates".to_owned(), 114),
-            ("octets".to_owned(), 1511),
+            ("lone_surrogates".to_owned(), 116),
+            ("octets".to_owned(), 1539),
             ("NOT_UNICODE".to_owned(), 5),
             ("TOO_LONG".to_owned(), 8),
             ("PREFIX_OF_COMPOSITE".to_owned(), 20),
@@ -1170,7 +1170,7 @@ fn the_port_answers_every_case() {
         ])
     );
     assert_eq!(
-        lone, 114,
+        lone, 116,
         "the declaration of lone_surrogates marks the cases it skips"
     );
     assert_eq!(
@@ -1183,7 +1183,7 @@ fn the_port_answers_every_case() {
     );
     assert_eq!(
         (octets, too_long, prefix_of_composite),
-        (1511, 8, 20),
+        (1539, 8, 20),
         "the capabilities asked"
     );
     assert_eq!(

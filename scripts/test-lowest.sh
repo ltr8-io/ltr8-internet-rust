@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# Runs the tests on the oldest dependencies that Cargo.toml and ltr8-unicode-identifier admit:
+# Runs the tests on the oldest dependencies that Cargo.toml and ltr8-unicode-identifier admit
+# (ltr8-unicode-units 1.0 admits 1.0.0, which the lock holds):
 # serde_json, which reads the suite for the tests, and the two crates that the dependency brings,
 # at the versions its own script holds. Cargo.lock holds the newest that build on Rust 1.85.
 #

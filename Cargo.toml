@@ -15,6 +15,9 @@ categories = ["parser-implementations", "network-programming", "no-std"]
 include = ["/src/", "/CHANGELOG.md", "/LICENSE", "/NOTICE", "/README.md"]
 
 [dependencies]
+# The count of a text's code points, each ill-formed subpart of UTF-8 one, and the maximal subpart
+# itself. The library needs `alloc`, as this crate does.
+ltr8-unicode-units = "1.0"
 # What a host name's verdict reads of Unicode: the normal forms, `General_Category`, `Bidi_Class`,
 # the joining types and the scripts. The library carries no table of its own. A git dependency is
 # held to a commit; it moves to the released version before this crate is released.

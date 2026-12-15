@@ -8,6 +8,8 @@ use alloc::vec::Vec;
 use core::error::Error;
 use core::fmt;
 
+use ltr8_unicode_units::{is_longer_than_code_points_bytes, is_shorter_than_code_points_bytes};
+
 use crate::address::{scan_ipv4, scan_ipv6};
 use crate::error::{BuildError, code_enum, refusal_error};
 use crate::text::{decode, hex_value};
@@ -376,7 +378,7 @@ pub struct Iri {
 
 impl Iri {
     /// Reads a URI reference, RFC 3986's `URI-reference`, with no option: a text of at most 8,192
-    /// octets, relative or not.
+    /// code points, relative or not.
     ///
     /// A text is anything that gives its bytes, a `str` or octets that may be no UTF-8, and an
     /// index counts bytes. A range of a larger text is read from a slice of it, and an index counts
@@ -385,18 +387,18 @@ impl Iri {
     /// # Errors
     ///
     /// The text is no URI reference, with the [`IriReason`] and its index, or it is longer than
-    /// 8,192 octets.
+    /// 8,192 code points.
     pub fn parse_uri<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, IriError> {
         IriParser::URI.parse(text)
     }
 
     /// Reads an IRI reference, RFC 3987 section 2.2's `IRI-reference`, with no option: a text of at
-    /// most 8,192 octets, relative or not.
+    /// most 8,192 code points, relative or not.
     ///
     /// # Errors
     ///
     /// The text is no IRI reference, with the [`IriReason`] and its index, or it is longer than
-    /// 8,192 octets.
+    /// 8,192 code points.
     pub fn parse_iri<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, IriError> {
         IriParser::IRI.parse(text)
     }
@@ -493,9 +495,9 @@ enum Grammar {
     Iri,
 }
 
-/// 8,192 octets of UTF-8, the longest text that a read admits where no option says otherwise.
+/// 8,192 code points, the longest text that a read admits where no option says otherwise.
 const MAX_LENGTH: usize = 8192;
-/// 65,536 octets, the most that `max_length` may be: eight times the default.
+/// 65,536 code points, the most that `max_length` may be: eight times the default.
 const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 
 /// A reader of URI references or of IRI references, whose options limit the length of the text and
@@ -503,17 +505,18 @@ const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 ///
 /// | Option | Admits |
 /// |---|---|
-/// | `min_length` | a text of at least this many octets of UTF-8, 0 or more |
-/// | `max_length` | a text of at most this many octets, 0 to 65,536, and 8,192 where it is not set |
+/// | `min_length` | a text of at least this many code points, 0 or more |
+/// | `max_length` | a text of at most this many code points, 0 to 65,536, and 8,192 where it is not set |
 /// | `allow_relative` | where `false`, a reference with a scheme |
 /// | `schemes` | a reference whose scheme is one of the names, compared with ASCII letters folded; the list is not empty |
 /// | `allow_fragment` | where `false`, a reference with no fragment |
 ///
-/// Each option is unset until it is given. The length is the octets of the text as it is written,
-/// a `%C3%A9` counting six and an `é` two, and is judged first, before any character is read: a
-/// text of a length the options refuse is refused for that, whatever else is wrong with it. The
-/// options on the reference are judged once the text is one, in the order of the table, and the
-/// first that is broken is named. A reference of no scheme is refused by `schemes`.
+/// Each option is unset until it is given. The length is the code points of the text as it is
+/// written, a `%C3%A9` counting six and an `é` one, each ill-formed subpart of UTF-8 counting one
+/// (Unicode section 3.9), and is judged first, before any character is read: a text of a length
+/// the options refuse is refused for that, whatever else is wrong with it. The options on the
+/// reference are judged once the text is one, in the order of the table, and the first that is
+/// broken is named. A reference of no scheme is refused by `schemes`.
 ///
 /// Options make no parser where `schemes` is empty, where `max_length` is above 65,536, or where
 /// `min_length` is above `max_length`, set or by default.
@@ -606,7 +609,7 @@ impl IriParser {
     }
 
     fn read(&self, t: &[u8]) -> Result<Parts, IriError> {
-        if let Some(constraint) = self.length_violation(t.len()) {
+        if let Some(constraint) = self.length_violation(t) {
             return Err(IriError::Constraint { constraint });
         }
         let parts = scan(self.grammar == Grammar::Iri, t)
@@ -620,12 +623,16 @@ impl IriParser {
         }
     }
 
-    /// The option that a length breaks, `min_length` first. It is given the length and no octet of
-    /// the text, so a text of any size costs the same.
-    fn length_violation(&self, length: usize) -> Option<IriConstraint> {
-        if self.min_length.is_some_and(|least| length < least) {
+    /// The option that a length breaks, `min_length` first, in code points. A text of `n` octets is
+    /// of `n / 4` to `n` code points, so the length settles most texts and the rest is read no
+    /// further than the limit.
+    fn length_violation(&self, text: &[u8]) -> Option<IriConstraint> {
+        if self
+            .min_length
+            .is_some_and(|least| is_shorter_than_code_points_bytes(text, least))
+        {
             Some(IriConstraint::MinLength)
-        } else if length > self.max_length.unwrap_or(MAX_LENGTH) {
+        } else if is_longer_than_code_points_bytes(text, self.max_length.unwrap_or(MAX_LENGTH)) {
             Some(IriConstraint::MaxLength)
         } else {
             None
@@ -681,15 +688,15 @@ impl IriParserBuilder {
         }
     }
 
-    /// Admits a text of at least this many octets of UTF-8.
-    pub const fn min_length(mut self, octets: usize) -> Self {
-        self.min_length = Some(octets);
+    /// Admits a text of at least this many code points.
+    pub const fn min_length(mut self, code_points: usize) -> Self {
+        self.min_length = Some(code_points);
         self
     }
 
-    /// Admits a text of at most this many octets of UTF-8, which is 0 to 65,536.
-    pub const fn max_length(mut self, octets: usize) -> Self {
-        self.max_length = Some(octets);
+    /// Admits a text of at most this many code points, which is 0 to 65,536.
+    pub const fn max_length(mut self, code_points: usize) -> Self {
+        self.max_length = Some(code_points);
         self
     }
 
