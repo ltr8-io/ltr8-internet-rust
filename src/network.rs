@@ -108,9 +108,9 @@ pub(crate) trait Net: Copy {
 }
 
 /// The networks of a list as a set: without host bits, in order, without one that another holds,
-/// and, where `join` says, with two halves of a network as the network, so that lists that admit the
-/// same addresses are the same list. A list of what a network must be a subnet of is not joined: a
-/// network is no subnet of either half of itself.
+/// and, where `join` says, with two halves of a network as the network, so that lists that admit
+/// the same addresses are the same list. A list of what a network must be a subnet of is not
+/// joined: a network is no subnet of either half of itself.
 pub(crate) fn canonical<N: Net>(networks: &[N], join: bool) -> Box<[N]> {
     let mut sorted: Vec<N> = networks.iter().map(Net::masked).collect();
     // The wider network first where two start together, so that it is kept and the rest go.

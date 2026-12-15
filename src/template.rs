@@ -12,9 +12,9 @@ use crate::iri::{is_sub_delim, is_ucs_or_private, is_unreserved};
 use crate::text::{decode, hex_value};
 
 code_enum! {
-    /// Why a text is refused as a URI Template. It is read from the left: a literal character, a `%`
-    /// and two hexadecimal digits, or an expression, which runs from its `{` to the first `}` after
-    /// it, found before its content is judged.
+    /// Why a text is refused as a URI Template. It is read from the left: a literal character, a
+    /// `%` and two hexadecimal digits, or an expression, which runs from its `{` to the first `}`
+    /// after it, found before its content is judged.
     UriTemplateReason, code, "reason" {
         /// Outside an expression, an ASCII character that section 2.1's `literals` exclude: a
         /// control, a space, `"`, `'`, `<`, `>`, `\\`, `^`, `` ` ``, `|` or `}`. The index is that

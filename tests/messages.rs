@@ -222,3 +222,26 @@ fn every_reason_and_every_option_has_a_name_of_its_own() {
     );
     let _ = HostPortConstraint::ALL;
 }
+
+#[test]
+fn a_length_refusal_says_octets_of_utf8_and_names_no_place() {
+    let parser = ltr8_internet::IriParser::iri_builder()
+        .max_length(10)
+        .build()
+        .unwrap();
+    assert_eq!(
+        parser
+            .parse("http://example.com/abc")
+            .unwrap_err()
+            .to_string(),
+        "more octets of UTF-8 than the max_length option admits"
+    );
+    let parser = ltr8_internet::IriParser::iri_builder()
+        .min_length(30)
+        .build()
+        .unwrap();
+    assert_eq!(
+        parser.parse("http://e.com/").unwrap_err().to_string(),
+        "fewer octets of UTF-8 than the min_length option admits"
+    );
+}

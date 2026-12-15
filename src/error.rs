@@ -124,7 +124,16 @@ macro_rules! refusal_error {
                         $crate::error::at(f, *index)
                     }
                     Self::Constraint { constraint } => {
-                        write!(f, "the {} option refuses it", constraint.name())
+                        // A length is said in octets of UTF-8, which is what the options count.
+                        match constraint.name() {
+                            "min_length" => f.write_str(
+                                "fewer octets of UTF-8 than the min_length option admits",
+                            ),
+                            "max_length" => f.write_str(
+                                "more octets of UTF-8 than the max_length option admits",
+                            ),
+                            name => write!(f, "the {name} option refuses it"),
+                        }
                     }
                 }
             }

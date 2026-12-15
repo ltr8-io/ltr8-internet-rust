@@ -1,5 +1,5 @@
-//! A host and an optional port: RFC 3986 sections 3.2.2 and 3.2.3's `host [":" port]`, with the host
-//! as [`Host`](crate::Host) reads it.
+//! A host and an optional port: RFC 3986 sections 3.2.2 and 3.2.3's `host [":" port]`, with the
+//! host as [`Host`](crate::Host) reads it.
 
 use core::error::Error;
 use core::fmt::{self, Write as _};
@@ -400,13 +400,15 @@ impl HostPortParser {
 }
 
 impl HostPortParserBuilder {
-    /// Where `false`, admits a host that is no name holding an A-label or a U-label alone.
+    /// Where `false`, admits only a host that is an address, or a name with no A-label and no
+    /// U-label. Where `true`, or not set, admits any host.
     pub const fn allow_idn(mut self, allow: bool) -> Self {
         self.parser.allow_idn = Some(allow);
         self
     }
 
-    /// Where `false`, admits a text with a port alone.
+    /// Where `false`, admits only a text that holds a port. Where `true`, or not set, a text with
+    /// no port is admitted too. A `:` with no digit after it holds no port.
     pub const fn allow_no_port(mut self, allow: bool) -> Self {
         self.parser.allow_no_port = Some(allow);
         self

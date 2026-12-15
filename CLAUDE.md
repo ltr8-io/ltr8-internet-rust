@@ -145,6 +145,11 @@ Each is easy to break silently; the test that holds it is named.
   half of itself
   (`the_halves_of_a_network_are_the_network_where_the_option_asks_for_overlap_or_an_address`,
   `a_network_that_another_holds_is_dropped_whichever_starts_with_it`).
+- **The rules the suite leaves to the library are each held by a text of its own**: ZWNJ before a
+  right-joining letter, Bidi rules 5 and 6, Punycode overflow, and the first-use order of the names
+  of a template past 20 (`tests/idna_rules.rs`).
+- **A length refusal says octets of UTF-8**
+  (`a_length_refusal_says_octets_of_utf8_and_names_no_place`).
 - **Every read agrees with a second reading** that knows no line of the library: the standard
   library's address readers, bounds of networks, round trips of Punycode and of names, and random
   octets that must never panic (`tests/second_reading.rs`).

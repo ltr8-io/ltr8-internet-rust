@@ -1,6 +1,6 @@
-//! URI references (RFC 3986 Appendix A's `URI-reference`) and IRI references (RFC 3987 section 2.2's
-//! `IRI-reference`). Nothing is resolved, normalised, case-folded or percent-decoded: a reference is
-//! the text and where its parts stand.
+//! URI references (RFC 3986 Appendix A's `URI-reference`) and IRI references (RFC 3987 section
+//! 2.2's `IRI-reference`). Nothing is resolved, normalised, case-folded or percent-decoded: a
+//! reference is the text and where its parts stand.
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -231,8 +231,7 @@ fn find(t: &[u8], what: u8, from: usize) -> Option<usize> {
 type Authority = (Option<Span>, (Span, HostKind), Option<Span>);
 
 /// Judges the authority `t[start..to]`: its userinfo, host and port.
-fn authority(iri: bool, t: &[u8], start: usize, to: usize) -> Result<Authority, Fault> {
-    let _ = iri;
+fn authority(t: &[u8], start: usize, to: usize) -> Result<Authority, Fault> {
     let mut userinfo = None;
     let mut host_from = start;
     if let Some(at) = find(t, b'@', start).filter(|&at| at < to) {
@@ -322,7 +321,7 @@ fn scan(iri: bool, t: &[u8]) -> Result<Parts, Fault> {
         let authority_end = find(t, b'/', at + 2)
             .filter(|&slash| slash <= hier_end)
             .unwrap_or(hier_end);
-        let (found_userinfo, found_host, found_port) = authority(iri, t, at + 2, authority_end)?;
+        let (found_userinfo, found_host, found_port) = authority(t, at + 2, authority_end)?;
         (userinfo, host, port) = (found_userinfo, Some(found_host), found_port);
         at = authority_end;
     }
@@ -511,10 +510,10 @@ const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 /// | `allow_fragment` | where `false`, a reference with no fragment |
 ///
 /// Each option is unset until it is given. The length is the octets of the text as it is written,
-/// a `%C3%A9` counting six and an `é` two, and is judged first, before any character is read: a text
-/// of a length the options refuse is refused for that, whatever else is wrong with it. The options on
-/// the reference are judged once the text is one, in the order of the table, and the first that is
-/// broken is named. A reference of no scheme is refused by `schemes`.
+/// a `%C3%A9` counting six and an `é` two, and is judged first, before any character is read: a
+/// text of a length the options refuse is refused for that, whatever else is wrong with it. The
+/// options on the reference are judged once the text is one, in the order of the table, and the
+/// first that is broken is named. A reference of no scheme is refused by `schemes`.
 ///
 /// Options make no parser where `schemes` is empty, where `max_length` is above 65,536, or where
 /// `min_length` is above `max_length`, set or by default.
@@ -694,7 +693,8 @@ impl IriParserBuilder {
         self
     }
 
-    /// Where `false`, admits a reference with a scheme alone.
+    /// Where `false`, admits only a relative reference, which has no scheme. Where `true`, or not
+    /// set, admits a reference with a scheme too.
     pub const fn allow_relative(mut self, allow: bool) -> Self {
         self.allow_relative = Some(allow);
         self
@@ -706,7 +706,8 @@ impl IriParserBuilder {
         self
     }
 
-    /// Where `false`, admits a reference with no fragment alone.
+    /// Where `false`, admits only a reference with no fragment. Where `true`, or not set, admits
+    /// one with a fragment too.
     pub const fn allow_fragment(mut self, allow: bool) -> Self {
         self.allow_fragment = Some(allow);
         self
@@ -716,8 +717,8 @@ impl IriParserBuilder {
     ///
     /// # Errors
     ///
-    /// Options make no parser in the cases that [`IriParser`] lists. The error says which, and names
-    /// the first it finds, in this order: `max_length`, `min_length`, `schemes`.
+    /// Options make no parser in the cases that [`IriParser`] lists. The error says which, and
+    /// names the first it finds, in this order: `max_length`, `min_length`, `schemes`.
     pub fn build(self) -> Result<IriParser, BuildError> {
         let max = self.max_length.unwrap_or(MAX_LENGTH);
         if max > UPPER_BOUND {

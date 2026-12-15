@@ -48,7 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let refused = parse_ipv6("1::2::3").unwrap_err();
     assert_eq!(refused.to_string(), "a second double colon, at byte 5");
 
-    // A parser limits what it reads: networks of /16 or longer, of the three given.
+    // A parser limits what it reads: networks of /16 or longer, within the one given.
     let parser = Ipv4NetworkParser::builder()
         .min_prefix(16)
         .within(&[Ipv4Network::parse("10.0.0.0/8")?])
@@ -90,7 +90,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | the `*Error`, `*Reason`, `*Constraint` types | A refusal: `Syntax { reason, index }` or `Constraint { constraint }` |
 
 A text is anything that gives its bytes (`T: AsRef<[u8]> + ?Sized`), and an index counts bytes. The
-text may be no UTF-8: a refusal then names the first octet that is none. Every reason has a stable
+text may be no UTF-8: an octet that is none is refused where it stands, as any other character
+that the text may not hold there is. Every reason has a stable
 `code()` and a `name()`, and every public enum is `#[non_exhaustive]`. The parsers of a family of
 options are values: parsers made of the same options once resolved are equal, and a setter at its
 default is the same as one left out.
@@ -106,17 +107,58 @@ errata were not read. A reading of the standards is left to the reviewer, and to
 
 ## Lengths
 
-Every type of a variable length has a default maximum, which a caller can raise to eight times it.
-The length is the octets of UTF-8 of the text as written, and is judged first, before any octet is
-read, and refused as a constraint with no index.
+The limits are the library's, and not the standards': a standard bounds a host name and a label,
+and no more. A type that has an option for it has a default maximum, which a caller can raise to
+eight times it and no further. A length is octets of UTF-8, as the text is written, and is judged
+before any octet is read, `min_length` first.
 
 | Type | Default | Upper bound |
 |---|---|---|
 | Reference (`IriParser`) | 8,192 | 65,536 |
-| URI Template | 8,192 | 65,536 |
-| Mailbox | 1,024 | 8,192 |
-| Host name | 253 (the standard's own) | none |
-| Punycode | 256 | none |
+| URI Template (`UriTemplateParser`) | 8,192 | 65,536 |
+| Mailbox, with `allow_dot_atom_domain` | 1,024 | 8,192 |
+
+- **A text past a limit** is refused as a constraint, `Constraint { constraint: MaxLength }` (or
+  `MinLength`), with no index, and the message says octets of UTF-8: "more octets of UTF-8 than the
+  max_length option admits". A text that is malformed is a `Syntax` refusal with a reason and an
+  index, so the two are told apart by the variant. The `is_valid` of a parser answers only whether.
+- **The mailbox row** applies only with `allow_dot_atom_domain`. Without it the standards bound the
+  local part (64 octets) and the domain (253 octets as A-labels), and `min_length` and `max_length`
+  are not judged.
+- **A host name and Punycode have no length option**, so the eight-times rule does not apply and
+  their length is not judged before the text is read. A host name is bounded by the standard's own
+  limits, 63 octets a label and 253 octets a name, as A-labels, and a longer text is refused as a
+  label or a name after its labels are read (`LABEL_TOO_LONG`, `NAME_TOO_LONG`), so a text of
+  1 MiB costs as much an octet as a short one (see the costs). Punycode is held to 256 octets, which
+  is the library's limit and not RFC 3492's, and a longer text is refused with the reason
+  `TOO_LONG` before any octet is read.
+- **A host and port** is bounded by its host, as a host name is. A port's digits are not bounded,
+  and leading zeros are read as the number: `a:00000001` is port 1, and so is the same with a
+  million zeros.
+- **A writer is not limited.** `expand` builds the text its values make: a template of 18 KB, with
+  lists of values, was expanded to 240 MB. A caller that expands a template over values it does not
+  trust holds the sizes of the values itself.
+- **A text past the upper bound** is not read: it takes a parser of one's own.
+
+To raise a default:
+
+```rust
+use ltr8_internet::{IriConstraint, IriError, IriParser};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("http://example.com/{}", "a".repeat(10_000));
+    // The default of 8,192 octets refuses it, for its length.
+    assert!(matches!(
+        IriParser::iri_builder().build()?.parse(&text),
+        Err(IriError::Constraint { constraint: IriConstraint::MaxLength, .. })
+    ));
+    // A parser raised to 16,384 octets reads it. The most that can be asked is 65,536.
+    let parser = IriParser::iri_builder().max_length(16_384).build()?;
+    assert!(parser.is_valid(&text));
+    assert!(IriParser::iri_builder().max_length(65_537).build().is_err());
+    Ok(())
+}
+```
 
 ## What the suite runs
 
@@ -141,7 +183,7 @@ asserts what it prints, and asserts that nothing it tries is dearer than the sha
 | Host name | the same, 1 MiB, refused for its length | 1,048,505 | 40 to 47 | 0 |
 | Host and port | a name of 15 CJK in a label, and a port | 259 | 20 to 21 | 1.5 |
 | Reference | queries and fragments | 8,192 / 65,536 | 2.8 to 3.1 | 1.0 |
-| URI Template | names of one letter in descending order | 8,192 / 65,536 | 22 to 24 | 4.0 |
+| URI Template | names of one letter in descending order | 8,192 / 65,536 | 22 to 25 | 4.0 |
 | Mailbox | atoms of one letter | 1,024 / 8,192 | 2.3 to 2.8 | 1.0 |
 | Punycode | digits that insert at the front | 256 | 10 to 12 | 2.0 |
 
