@@ -134,9 +134,9 @@ text is read no further than its limit allows, which ltr8-unicode-units decides.
   their length is not judged before the text is read. A host name is bounded by the standard's own
   limits, 63 octets a label and 253 octets a name, as A-labels, and a longer text is refused as a
   label or a name after its labels are read (`LABEL_TOO_LONG`, `NAME_TOO_LONG`), so a text of
-  1 MiB costs as much an octet as a short one (see the costs). Punycode is held to 256 octets, which
-  is the library's limit and not RFC 3492's, and a longer text is refused with the reason
-  `TOO_LONG` before any octet is read.
+  1 MiB costs as much an octet as a short one (see the costs). Punycode is held to 256 code points,
+  which is the library's limit and not RFC 3492's, and a longer text is refused with the reason
+  `TOO_LONG` before the text is decoded.
 - **A host and port** is bounded by its host, as a host name is. A port's digits are not bounded,
   and leading zeros are read as the number: `a:00000001` is port 1, and so is the same with a
   million zeros.

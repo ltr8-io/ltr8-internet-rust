@@ -13,7 +13,7 @@ fn reference(length: usize) -> String {
 }
 
 #[test]
-fn a_reference_is_read_to_8192_octets_and_to_65536_where_a_caller_raises_it() {
+fn a_reference_is_read_to_8192_code_points_and_to_65536_where_a_caller_raises_it() {
     for read in [Iri::parse_uri, Iri::parse_iri] {
         assert!(read(&reference(8192)).is_ok());
         assert!(matches!(
@@ -129,7 +129,7 @@ fn a_reference_is_read_to_8192_octets_and_to_65536_where_a_caller_raises_it() {
 }
 
 #[test]
-fn a_template_is_read_to_8192_octets_and_to_65536_where_a_caller_raises_it() {
+fn a_template_is_read_to_8192_code_points_and_to_65536_where_a_caller_raises_it() {
     let template = |length: usize| format!("{{a}}{}", "b".repeat(length - 3));
     assert!(UriTemplate::parse(&template(8192)).is_ok());
     assert!(matches!(
@@ -186,7 +186,7 @@ fn a_template_is_read_to_8192_octets_and_to_65536_where_a_caller_raises_it() {
 }
 
 #[test]
-fn a_mailbox_of_any_dot_atom_domain_is_read_to_1024_octets_and_to_8192_raised() {
+fn a_mailbox_of_any_dot_atom_domain_is_read_to_1024_code_points_and_to_8192_raised() {
     let any = MailboxParser::builder()
         .allow_dot_atom_domain(true)
         .build()

@@ -239,7 +239,7 @@ impl FromStr for Mailbox {
 /// | `min_length` | with `allow_dot_atom_domain`, a text of at least this many code points |
 /// | `max_length` | with `allow_dot_atom_domain`, a text of at most this many code points, 1 to 8,192, 1,024 where it is not set |
 ///
-/// The length is judged first, before any character is read, and a text of a length the options
+/// The length is judged first, before the text is parsed, and a text of a length the options
 /// refuse is refused for that, whatever else is wrong with it. The two lengths have no meaning
 /// without `allow_dot_atom_domain`, where the standards bound the local part and the domain, and
 /// options that give one without it make no parser. Options make no parser either where
