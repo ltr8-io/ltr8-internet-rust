@@ -111,8 +111,9 @@ errata were not read. A reading of the standards is left to the reviewer, and to
 The limits are the library's, and not the standards': the standards bound a label, a host name,
 and a mailbox's local part and domain, but no reference, template or whole mailbox. A type that
 has an option for it has a default maximum, which a caller can raise to eight times it and no
-further. A length is octets of UTF-8, as the text is written, and is judged before any octet is
-read, `min_length` first.
+further. A length is code points of the text as it is written, each ill-formed subpart of UTF-8
+counting one (Unicode section 3.9), and is judged before the text is parsed, `min_length` first. A
+text is read no further than its limit allows, which ltr8-unicode-units decides.
 
 | Type | Default | Upper bound |
 |---|---|---|
@@ -121,9 +122,11 @@ read, `min_length` first.
 | Mailbox, with `allow_dot_atom_domain` | 1,024 | 8,192 |
 
 - **A text past a limit** is refused as a constraint, `Constraint { constraint: MaxLength }` (or
-  `MinLength`), with no index, and the message says octets of UTF-8: "more octets of UTF-8 than the
-  max_length option admits". A text that is malformed is a `Syntax` refusal with a reason and an
-  index, so the two are told apart by the variant. The `is_valid` of a parser answers only whether.
+  `MinLength`), with no index, and the message says code points: "more code points than the
+  max_length option admits". It does not state the limit or the length: the error holds the option
+  that broke and no number, and a field for one would be a new public field. A text that is
+  malformed is a `Syntax` refusal with a reason and an index, so the two are told apart by the
+  variant. The `is_valid` of a parser answers only whether.
 - **The mailbox row** applies only with `allow_dot_atom_domain`. Without it the standards bound the
   local part (64 octets, RFC 5321) and the domain (253 octets as A-labels), and a builder given
   `min_length` or `max_length` makes no parser: `build()` gives a `BuildError`.
@@ -164,12 +167,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## What the suite runs
 
-8,597 cases in 40 families: 8,469 run and pass, and 128 are skipped for a capability the port
-lacks. A Rust `str` holds no lone surrogate, so the 114 cases of `lone_surrogates` (and the 5 of
+8,660 cases in 40 families: 8,530 run and pass, and 130 are skipped for a capability the port
+lacks. A Rust `str` holds no lone surrogate, so the 116 cases of `lone_surrogates` (and the 5 of
 `NOT_UNICODE`) are skipped, and so are the 14 of `other_family_network`, which asks for an address
 of the one family from a network of the other, which this port's types do not hold. 20 cases state
 an option that no Rust type holds (a length below 0, above 255 or above 65,535) and run as
-refusals of the options. The 1,511 cases of `octets` run, since a read takes bytes.
+refusals of the options. The 1,539 cases of `octets` run, since a read takes bytes.
 
 ## How much it costs
 
@@ -185,22 +188,22 @@ asserts what it prints, and asserts that nothing it tries is dearer than the sha
 | Host name | the same, 1 MiB, refused for its length | 1,048,505 | 40 to 47 | 0 |
 | Host and port | a name of 15 CJK in a label, and a port | 259 | 20 to 21 | 1.5 |
 | Reference | queries and fragments | 8,192 / 65,536 | 2.8 to 3.1 | 1.0 |
-| URI Template | names of one letter in descending order | 8,192 / 65,536 | 22 to 25 | 4.0 |
-| Mailbox | atoms of one letter | 1,024 / 8,192 | 2.3 to 2.8 | 1.0 |
+| URI Template | names of one letter in descending order | 8,192 / 65,536 | 22 to 25 | 5.0 |
+| Mailbox | atoms of one letter | 1,024 / 8,192 | 2.3 to 3.1 | 1.0 |
 | Punycode | digits that insert at the front | 256 | 10 to 12 | 2.0 |
 
 A host name is judged label by label and refused for its length only when its last label is
 read, so a text of 1 MiB costs as much an octet as one of 443 and holds no memory while it is read:
 the cost is linear in the text. A template's cost is where its names are ordered once, to find the
 first use of each: it is the same an octet at 8,192 octets as at 65,536, and its memory, while it
-is read, is the place of each name and their order, 2 bytes each, which is 4 times a text of names
-of one letter, and none of it is kept.
+is read, is the place of each name, 4 bytes, and their order, 2 bytes, which is 5 times a text of
+names of one letter, and none of it is kept.
 
 **Kept memory.** A value keeps no more than its size. A host name is one allocation of the A-label
 and the U-label forms, and a template, a reference and a mailbox are the text and, for a template,
-two bytes for the place of each of its names. A test counts every allocation and its bytes
+four bytes for the place of each of its names. A test counts every allocation and its bytes
 (`tests/allocations.rs`): a read of a host name is one, a template `{a}{b}{a}` is four and the two
-that are kept hold 9 and 4 bytes. A refusal allocates nothing.
+that are kept hold 9 and 8 bytes. A refusal allocates nothing.
 
 **Size.** `size_of`, from `examples/sizes.rs`: `HostName` 24 bytes, `Mailbox` 24, `UriTemplate`
 40, `Iri` 96, `Host` 32, `HostPort` 40, `Ipv4Network` 5, `Ipv6Network` 17. The compiled code,
@@ -212,8 +215,10 @@ of them, and 155,892 for `unicode-normalization`.
 
 ## Requirements
 
-Rust 1.85 or later, edition 2024. The crate is `#![no_std]` and needs `alloc`. Its one dependency
-is ltr8-unicode-identifier, and what that brings: `unicode-normalization`, `tinyvec` and
+Rust 1.85 or later, edition 2024. The crate is `#![no_std]` and needs `alloc`: it builds for a
+target that has `alloc` and no `std`, and ltr8-unicode-units, which it depends on, needs `alloc`
+too (ltr8-io/ltr8-unicode-units#30). Its dependencies are ltr8-unicode-units, which brings nothing,
+and ltr8-unicode-identifier, and what that brings: `unicode-normalization`, `tinyvec` and
 `tinyvec_macros`. A test checks that nothing else is there.
 
 ## Building

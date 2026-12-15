@@ -344,7 +344,7 @@ fn formats() -> Vec<Format> {
             },
             sizes: [8192, 65536],
             dearest: "names of one letter in descending order",
-            memory: (4, 64),
+            memory: (6, 64),
             shapes: vec![
                 Shape {
                     name: "literals",

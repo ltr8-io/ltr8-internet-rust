@@ -2,6 +2,8 @@
 
 use core::fmt;
 
+use ltr8_unicode_units::decode_utf8;
+
 /// The first value of a character that stands for an octet of no UTF-8 character. These values are
 /// in the range of the surrogates, which no format admits, so that a check that refuses a lone
 /// surrogate refuses such an octet and the same way. The octet is added to this.
@@ -12,62 +14,36 @@ pub(crate) const fn is_surrogate(c: u32) -> bool {
     0xD800 <= c && c <= 0xDFFF
 }
 
-/// The character that starts at `at`, and the number of bytes it takes. An octet that no UTF-8
-/// character holds is a character by itself of one byte, whose value is `BAD` and the octet.
+/// The character that starts at `at`, and the number of bytes it takes. A sequence that no UTF-8
+/// character holds is read as one character, by the maximal subpart of it that Unicode section 3.9
+/// replaces with one U+FFFD: its value is `BAD` and its first octet, and its size is the subpart's,
+/// of one to three bytes.
 ///
 /// `at` is inside the bytes.
 pub(crate) fn decode(bytes: &[u8], at: usize) -> (u32, usize) {
     let first = bytes[at];
     if first < 0x80 {
-        return (first as u32, 1);
+        return (u32::from(first), 1);
     }
-    let continuation = |offset: usize, low: u8, high: u8| -> Option<u32> {
-        if at + offset < bytes.len() {
-            let byte = bytes[at + offset];
-            if low <= byte && byte <= high {
-                return Some((byte & 0x3F) as u32);
-            }
+    // A character is of four octets at most, and a maximal subpart of three, which the fourth octet
+    // after a lead shows to end. What follows the window is no part of either.
+    let window = &bytes[at..bytes.len().min(at + 4)];
+    match decode_utf8(window) {
+        Ok(text) => first_character(text),
+        Err(refused) if refused.index() > 0 => {
+            // The text is UTF-8 up to the sequence refused, whose first character is the one.
+            core::str::from_utf8(&window[..refused.index()])
+                .map_or((BAD + u32::from(first), 1), first_character)
         }
-        None
-    };
-    match first {
-        0xC2..=0xDF => {
-            if let Some(a) = continuation(1, 0x80, 0xBF) {
-                return ((((first & 0x1F) as u32) << 6) | a, 2);
-            }
-        }
-        0xE0..=0xEF => {
-            let (low, high) = match first {
-                0xE0 => (0xA0, 0xBF),
-                0xED => (0x80, 0x9F),
-                _ => (0x80, 0xBF),
-            };
-            if let Some(a) = continuation(1, low, high) {
-                if let Some(b) = continuation(2, 0x80, 0xBF) {
-                    return ((((first & 0x0F) as u32) << 12) | (a << 6) | b, 3);
-                }
-            }
-        }
-        0xF0..=0xF4 => {
-            let (low, high) = match first {
-                0xF0 => (0x90, 0xBF),
-                0xF4 => (0x80, 0x8F),
-                _ => (0x80, 0xBF),
-            };
-            if let Some(a) = continuation(1, low, high) {
-                if let Some(b) = continuation(2, 0x80, 0xBF) {
-                    if let Some(c) = continuation(3, 0x80, 0xBF) {
-                        return (
-                            (((first & 0x07) as u32) << 18) | (a << 12) | (b << 6) | c,
-                            4,
-                        );
-                    }
-                }
-            }
-        }
-        _ => {}
+        Err(refused) => (BAD + u32::from(first), refused.subpart_len()),
     }
-    (BAD + first as u32, 1)
+}
+
+/// The first character of a text that holds one, and its size.
+fn first_character(text: &str) -> (u32, usize) {
+    text.chars()
+        .next()
+        .map_or((0, 1), |c| (u32::from(c), c.len_utf8()))
 }
 
 /// The characters of the bytes, each with the byte it starts at.
@@ -150,33 +126,18 @@ mod tests {
     use alloc::vec::Vec;
 
     /// What the standard library says of the bytes, as the characters of this crate: each
-    /// character of a valid run, and each octet of an invalid one by itself.
-    fn by_std(mut bytes: &[u8]) -> Vec<(usize, u32)> {
+    /// character of a valid run, and each invalid sequence, which `utf8_chunks` ends at the maximal
+    /// subpart that Unicode section 3.9 gives, as one character of its first octet.
+    fn by_std(bytes: &[u8]) -> Vec<(usize, u32)> {
         let (mut found, mut at) = (Vec::new(), 0);
-        while !bytes.is_empty() {
-            match core::str::from_utf8(bytes) {
-                Ok(text) => {
-                    for c in text.chars() {
-                        found.push((at, c as u32));
-                        at += c.len_utf8();
-                    }
-                    break;
-                }
-                Err(error) => {
-                    let (valid, rest) = bytes.split_at(error.valid_up_to());
-                    for c in core::str::from_utf8(valid).unwrap().chars() {
-                        found.push((at, c as u32));
-                        at += c.len_utf8();
-                    }
-                    // `error_len` is none where the bytes end inside a character, and then every
-                    // octet that is left is one of no character.
-                    let bad = error.error_len().unwrap_or(rest.len());
-                    for &octet in &rest[..bad] {
-                        found.push((at, BAD + u32::from(octet)));
-                        at += 1;
-                    }
-                    bytes = &rest[bad..];
-                }
+        for chunk in bytes.utf8_chunks() {
+            for c in chunk.valid().chars() {
+                found.push((at, c as u32));
+                at += c.len_utf8();
+            }
+            if let Some(&first) = chunk.invalid().first() {
+                found.push((at, BAD + u32::from(first)));
+                at += chunk.invalid().len();
             }
         }
         found
@@ -184,9 +145,36 @@ mod tests {
 
     fn agrees(bytes: &[u8]) {
         let ours: Vec<(usize, u32)> = Chars::new(bytes).collect();
-        // The standard library takes one invalid sequence's octets as one error, and this crate
-        // as a character each, which are the same list once each is split to octets.
         assert_eq!(ours, by_std(bytes), "{bytes:02x?}");
+    }
+
+    /// An ill-formed sequence is one character, whatever its octets: the subpart is read whole.
+    #[test]
+    fn an_ill_formed_sequence_is_one_character_by_its_maximal_subpart() {
+        for (bytes, sizes) in [
+            (&[0xE2, 0x82][..], &[2][..]),
+            (&[0xF0, 0x9F, 0x98][..], &[3]),
+            (&[0xF0, 0x9F, 0x98, 0x41][..], &[3, 1]),
+            (&[0xE2, 0x82, 0xE2, 0x82][..], &[2, 2]),
+            (&[0xBF][..], &[1]),
+            (&[0xBF, 0xBF][..], &[1, 1]),
+            (&[0xED, 0xA0, 0x80][..], &[1, 1, 1]),
+            (&[0xC0, 0x80][..], &[1, 1]),
+            (&[0xE0, 0x80][..], &[1, 1]),
+            (&[0xF4, 0x90, 0x80, 0x80][..], &[1, 1, 1, 1]),
+        ] {
+            let found: Vec<usize> = Chars::new(bytes).map(|(at, _)| at).collect();
+            let mut at = 0;
+            let expected: Vec<usize> = sizes
+                .iter()
+                .map(|size| {
+                    let here = at;
+                    at += size;
+                    here
+                })
+                .collect();
+            assert_eq!(found, expected, "{bytes:02x?}");
+        }
     }
 
     /// Every sequence of one octet and of two, and of three, is read as the standard library

@@ -34,15 +34,67 @@ fn a_reference_is_read_to_8192_octets_and_to_65536_where_a_caller_raises_it() {
             .build()
             .is_err()
     );
-    // A length is of the text as written, in octets of UTF-8.
-    let two = format!("s:/{}", "\u{e9}".repeat(4094));
-    assert_eq!(two.len(), 3 + 8188);
-    assert!(IriParser::IRI.is_valid(&two));
-    let over = format!("s:/{}", "\u{e9}".repeat(4096));
+    // A length is of the text as written, in code points: at 8,192, one under and one over, with
+    // characters of two, three and four octets.
+    for unit in ["\u{e9}", "\u{20ac}", "\u{1f600}"] {
+        for (count, fits) in [(8191, true), (8192, true), (8193, false)] {
+            let text = format!("s:/{}", unit.repeat(count - 3));
+            assert_eq!(
+                IriParser::IRI.is_valid(&text),
+                fits,
+                "{} octets of {unit}",
+                text.len()
+            );
+            let verdict = IriParser::IRI.parse(&text);
+            assert_eq!(
+                matches!(
+                    verdict,
+                    Err(IriError::Constraint {
+                        constraint: IriConstraint::MaxLength,
+                        ..
+                    })
+                ),
+                !fits
+            );
+        }
+    }
+    // An ill-formed subpart is one code point, whatever its octets: `E2 82` and `F0 9F 98` are
+    // one each, and a count of one for each octet would refuse them.
+    let ill_formed = |bad: &[u8], count: usize| {
+        let mut text = b"s:/".to_vec();
+        for _ in 0..count - 3 {
+            text.extend_from_slice(bad);
+        }
+        text
+    };
+    for bad in [&[0xE2u8, 0x82][..], &[0xF0, 0x9F, 0x98]] {
+        let at = IriParser::IRI.parse(&ill_formed(bad, 8192));
+        assert!(
+            !matches!(
+                at,
+                Err(IriError::Constraint {
+                    constraint: IriConstraint::MaxLength,
+                    ..
+                })
+            ),
+            "{bad:02x?} at 8192"
+        );
+        assert!(matches!(
+            IriParser::IRI.parse(&ill_formed(bad, 8193)),
+            Err(IriError::Constraint {
+                constraint: IriConstraint::MaxLength,
+                ..
+            })
+        ));
+    }
+    // The least is of code points too: three of two octets are not shorter than 3.
+    let least = IriParser::iri_builder().min_length(3).build().unwrap();
+    assert!(least.is_valid("\u{e9}\u{e9}\u{e9}"));
+    assert!(!least.is_valid("\u{e9}\u{e9}"));
     assert!(matches!(
-        IriParser::IRI.parse(&over),
+        least.parse(&[0xE2u8, 0x82][..]),
         Err(IriError::Constraint {
-            constraint: IriConstraint::MaxLength,
+            constraint: IriConstraint::MinLength,
             ..
         })
     ));
@@ -107,8 +159,22 @@ fn a_template_is_read_to_8192_octets_and_to_65536_where_a_caller_raises_it() {
             .build()
             .is_err()
     );
-    // Names are at most as many as the text, and the places of them are held in 16 bits at the
-    // greatest length: 65536 octets of one letter names, which is `{a,a,a,...}`.
+    // A length is of code points: 65,536 of four octets are 262,144 octets, and a name starts
+    // beyond 16 bits of them.
+    let wide = |count: usize| format!("{}{{a}}", "\u{1f600}".repeat(count - 3));
+    let parsed = raised.parse(&wide(65536)).unwrap();
+    assert_eq!(parsed.variables().collect::<Vec<_>>(), ["a"]);
+    assert!(!raised.is_valid(&wide(65537)));
+    assert!(UriTemplate::parse(&wide(8192)).is_ok());
+    assert!(matches!(
+        UriTemplate::parse(&wide(8193)),
+        Err(UriTemplateError::Constraint {
+            constraint: UriTemplateConstraint::MaxLength,
+            ..
+        })
+    ));
+    // Names are at most as many as the text: 65536 octets of one letter names, which is
+    // `{a,a,a,...}`.
     let many = format!("{{{}}}", ["a"; 32767].join(","));
     assert_eq!(many.len(), 65535);
     let parsed = raised.parse(&many).unwrap();
@@ -195,6 +261,53 @@ fn a_mailbox_of_any_dot_atom_domain_is_read_to_1024_octets_and_to_8192_raised() 
             ..
         })
     ));
+    // The length is of code points: at 1,024, one under and one over, with characters of two,
+    // three and four octets, and a minimum that counts the same.
+    let wide = MailboxParser::builder()
+        .allow_dot_atom_domain(true)
+        .allow_internationalized(true)
+        .min_length(4)
+        .build()
+        .unwrap();
+    for unit in ["\u{e9}", "\u{20ac}", "\u{1f600}"] {
+        for (count, fits) in [(1023, true), (1024, true), (1025, false)] {
+            let text = format!("a@{}", unit.repeat(count - 2));
+            assert_eq!(
+                wide.is_valid(&text),
+                fits,
+                "{} octets of {unit}",
+                text.len()
+            );
+            assert_eq!(
+                matches!(
+                    wide.parse(&text),
+                    Err(MailboxError::Constraint {
+                        constraint: MailboxConstraint::MaxLength,
+                        ..
+                    })
+                ),
+                !fits
+            );
+        }
+        // Three code points are fewer than 4, whatever their octets.
+        assert!(matches!(
+            wide.parse(&format!("a@{unit}")),
+            Err(MailboxError::Constraint {
+                constraint: MailboxConstraint::MinLength,
+                ..
+            })
+        ));
+        assert!(wide.is_valid(&format!("a@{unit}{unit}")));
+    }
+    // An ill-formed subpart is one: `a@` and `E2 82` are three code points, and fewer than 4.
+    let two = [b'a', b'@', 0xE2, 0x82];
+    assert!(matches!(
+        wide.parse(&two[..]),
+        Err(MailboxError::Constraint {
+            constraint: MailboxConstraint::MinLength,
+            ..
+        })
+    ));
     let least = MailboxParser::builder()
         .allow_dot_atom_domain(true)
         .min_length(8)
@@ -217,9 +330,9 @@ fn a_mailbox_of_any_dot_atom_domain_is_read_to_1024_octets_and_to_8192_raised() 
 }
 
 #[test]
-fn punycode_is_held_to_256_octets_read_and_written() {
+fn punycode_is_held_to_256_code_points_read_and_written() {
     let text = |length: usize| "a".repeat(length - 1) + "-";
-    // 256 octets of a text of ASCII: the 255 basic code points and a delimiter.
+    // 256 code points of a text of ASCII: the 255 basic code points and a delimiter.
     assert_eq!(decode_punycode(&text(256)).unwrap(), "a".repeat(255));
     let refused = decode_punycode(&text(257)).unwrap_err();
     assert!(matches!(
@@ -230,15 +343,43 @@ fn punycode_is_held_to_256_octets_read_and_written() {
             ..
         }
     ));
-    // Judged before any character is read: the text of 257 is refused for its length alone.
-    assert!(matches!(
-        decode_punycode(&"\u{e9}".repeat(200)).unwrap_err(),
-        PunycodeError::Syntax {
-            reason: PunycodeReason::TooLong,
-            index: Some(0),
-            ..
-        }
-    ));
+    // Judged before any character is read, in code points: 257 of two, three and four octets are
+    // refused for their length alone, and 256 are not.
+    for unit in ["\u{e9}", "\u{20ac}", "\u{1f600}"] {
+        assert!(matches!(
+            decode_punycode(&unit.repeat(257)).unwrap_err(),
+            PunycodeError::Syntax {
+                reason: PunycodeReason::TooLong,
+                index: Some(0),
+                ..
+            }
+        ));
+        assert!(!matches!(
+            decode_punycode(&unit.repeat(256)).unwrap_err(),
+            PunycodeError::Syntax {
+                reason: PunycodeReason::TooLong,
+                ..
+            }
+        ));
+    }
+    // An ill-formed subpart is one code point: 256 of `E2 82` are 512 octets and not too long, and
+    // 257 are.
+    for bad in [&[0xE2u8, 0x82][..], &[0xF0, 0x9F, 0x98]] {
+        assert!(!matches!(
+            decode_punycode(&bad.repeat(256)).unwrap_err(),
+            PunycodeError::Syntax {
+                reason: PunycodeReason::TooLong,
+                ..
+            }
+        ));
+        assert!(matches!(
+            decode_punycode(&bad.repeat(257)).unwrap_err(),
+            PunycodeError::Syntax {
+                reason: PunycodeReason::TooLong,
+                ..
+            }
+        ));
+    }
     // Written: 256 code points of ASCII make 256 and a delimiter, which is one over.
     assert_eq!(encode_punycode(&"a".repeat(255)).unwrap().len(), 256);
     let refused = encode_punycode(&"a".repeat(256)).unwrap_err();

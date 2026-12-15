@@ -6,8 +6,9 @@
 //! counts bytes. Every read judges every octet itself and refuses with a reason and an index, or
 //! with the option that a parser's options break.
 //!
-//! The crate is `#![no_std]` and needs `alloc`. A host name is judged by ltr8-unicode-identifier's
-//! tables of Unicode, and the crate carries none of its own.
+//! The crate is `#![no_std]` and needs `alloc`, as ltr8-unicode-units does, which counts a text's
+//! length in code points. A host name is judged by ltr8-unicode-identifier's tables of Unicode, and
+//! the crate carries none of its own.
 //!
 //! ```
 //! use ltr8_internet::{HostName, parse_ipv6};

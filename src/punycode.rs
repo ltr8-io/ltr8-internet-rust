@@ -6,6 +6,8 @@ use alloc::string::String;
 use core::error::Error;
 use core::fmt;
 
+use ltr8_unicode_units::is_longer_than_code_points_bytes;
+
 use crate::error::{at, code_enum};
 use crate::text::is_surrogate;
 
@@ -304,8 +306,9 @@ fn refusal(reason: PunycodeReason, index: Option<usize>) -> PunycodeError {
 /// digits of either case, each inserting one code point. Nothing is judged of the text decoded: it
 /// is RFC 3492's alone, and IDNA2008's checks are a host name's.
 ///
-/// A text is anything that gives its bytes, and an index counts bytes. Text of more than 256
-/// octets is refused, before any of it is read.
+/// A text is anything that gives its bytes, and an index counts bytes. Text of more than 256 code
+/// points is refused, each ill-formed subpart of UTF-8 counting one, before the rest of it is
+/// read.
 ///
 /// # Errors
 ///
@@ -320,7 +323,7 @@ fn refusal(reason: PunycodeReason, index: Option<usize>) -> PunycodeError {
 /// ```
 pub fn decode_punycode<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<String, PunycodeError> {
     let t = text.as_ref();
-    if t.len() > LONGEST {
+    if is_longer_than_code_points_bytes(t, LONGEST) {
         return Err(refusal(PunycodeReason::TooLong, Some(0)));
     }
     let mut label = Label::<LONGEST>::new();

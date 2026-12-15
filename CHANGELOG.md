@@ -10,3 +10,18 @@ port.
   with ports, mailboxes, URI and IRI references, URI Templates with their expansion, and Punycode,
   each with the parser and the options the contract gives. A text is anything that gives bytes, and
   an index counts bytes. ltr8-io/ltr8-internet#35.
+- Changed: a length is counted in code points, each ill-formed subpart of UTF-8 counting one
+  (Unicode section 3.9), where it was counted in octets. This holds for `min_length` and
+  `max_length` of a reference, a template and a mailbox, and for the 256 of Punycode. The defaults
+  and the upper bounds are the same numbers, so a text of two-, three- or four-octet characters is
+  admitted at up to four times as many octets as before. A label of 63, a host name of 253 and a
+  local part of 64 stay octets. The messages say "code points" where they said "octets of UTF-8".
+  ltr8-io/ltr8-internet#43.
+- Changed: the crate depends on ltr8-unicode-units, which counts the length and reads the subparts
+  of ill-formed UTF-8. The crate needs `alloc`, as it did, and so does ltr8-unicode-units
+  (ltr8-io/ltr8-unicode-units#30). The crate's own count of a text is gone from `src/text.rs`:
+  its decoder takes the size of an ill-formed subpart from the library.
+  ltr8-io/ltr8-internet#43.
+- Changed: a refusal holds nothing of the input. A refusal of this crate held a reason, an index
+  and an option and no text before, and a test now holds that for every reference, template,
+  mailbox, host name, host and Punycode refusal. ltr8-io/ltr8-internet#49.
