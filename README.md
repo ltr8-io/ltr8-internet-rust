@@ -7,10 +7,10 @@ defines it, strictly, and refuses a text with a reason and a place:
 - URI Templates: RFC 6570, read and expanded;
 - IPv4 and IPv6 addresses and CIDR networks: RFC 3986, RFC 4291 and RFC 4632;
 - EUI-48 and EUI-64 addresses: RFC 9542;
-- host names, by IDNA2008: RFC 5890 to RFC 5894 and RFC 3492, judged by
+- host names, by IDNA2008: RFC 5890 to RFC 5893 and RFC 3492, judged by
   [ltr8-unicode-identifier](https://github.com/ltr8-io/ltr8-unicode-identifier-rust), a host that
   is a name, an IPv4 or an IPv6 address, and a host with a port;
-- mailboxes: RFC 5322 and RFC 6531;
+- mailboxes: RFC 5321, RFC 5322 and RFC 6531;
 - Punycode, which it reads and writes.
 
 It uses `core::net` for an address, needs no standard library, uses no `unsafe`, and has one
@@ -101,8 +101,8 @@ default is the same as one left out.
 The library was written from the hub's contract, at commit
 `6fc2193ce659efd3212f7f44c288e628ce1139a9`, and its conformance suite of 8,597 cases. The
 standards were not read in full by the author of this port: what the library claims of RFC 3986,
-RFC 3987, RFC 6570, RFC 4291, RFC 4632, RFC 9542, RFC 5322, RFC 6531, RFC 3492, RFC 5890 to
-RFC 5894 and RFC 5892 is what the hub's contract states of them and what the suite holds, and the
+RFC 3987, RFC 6570, RFC 4291, RFC 4632, RFC 9542, RFC 5321, RFC 5322, RFC 6531, RFC 3492 and
+RFC 5890 to RFC 5893 is what the hub's contract states of them and what the suite holds, and the
 errata were not read. A reading of the standards is left to the reviewer, and to the hub.
 
 ## Lengths
