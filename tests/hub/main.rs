@@ -1045,7 +1045,7 @@ const FAMILIES: [(&str, usize); 40] = [
     ("mailbox", 160),
     ("mailbox-options", 304),
     ("module-tables", 53),
-    ("octets", 1491),
+    ("octets", 1493),
     ("punycode", 188),
     ("reference-options", 163),
     ("reference-structure", 216),
@@ -1070,7 +1070,7 @@ const FORMATS: [(&str, usize); 17] = [
     ("eui48", 257),
     ("eui64", 214),
     ("host", 286),
-    ("host-name", 1200),
+    ("host-name", 1202),
     ("host-port", 536),
     ("ipv4", 412),
     ("ipv6", 514),
@@ -1154,7 +1154,7 @@ fn the_port_answers_every_case() {
     );
     assert_eq!(
         (suite.files, suite.cases.len(), ran, skipped),
-        (40, 8660, 8530, 130)
+        (40, 8662, 8532, 130)
     );
     // The README's table of capabilities is held to the cases that mark each: a declaration that
     // marks no case, or a skip that none marks, is a failure.
@@ -1162,7 +1162,7 @@ fn the_port_answers_every_case() {
         suite.capabilities,
         BTreeMap::from([
             ("lone_surrogates".to_owned(), 116),
-            ("octets".to_owned(), 1539),
+            ("octets".to_owned(), 1541),
             ("NOT_UNICODE".to_owned(), 5),
             ("TOO_LONG".to_owned(), 8),
             ("PREFIX_OF_COMPOSITE".to_owned(), 20),
@@ -1183,7 +1183,7 @@ fn the_port_answers_every_case() {
     );
     assert_eq!(
         (octets, too_long, prefix_of_composite),
-        (1539, 8, 20),
+        (1541, 8, 20),
         "the capabilities asked"
     );
     assert_eq!(

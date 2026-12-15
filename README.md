@@ -167,12 +167,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## What the suite runs
 
-8,660 cases in 40 families: 8,530 run and pass, and 130 are skipped for a capability the port
+8,662 cases in 40 families: 8,532 run and pass, and 130 are skipped for a capability the port
 lacks. A Rust `str` holds no lone surrogate, so the 116 cases of `lone_surrogates` (and the 5 of
 `NOT_UNICODE`) are skipped, and so are the 14 of `other_family_network`, which asks for an address
 of the one family from a network of the other, which this port's types do not hold. 20 cases state
 an option that no Rust type holds (a length below 0, above 255 or above 65,535) and run as
-refusals of the options. The 1,539 cases of `octets` run, since a read takes bytes.
+refusals of the options. The 1,541 cases of `octets` run, since a read takes bytes.
 
 ## How much it costs
 
