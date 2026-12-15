@@ -343,7 +343,7 @@ fn punycode_is_held_to_256_code_points_read_and_written() {
             ..
         }
     ));
-    // Judged before any character is read, in code points: 257 of two, three and four octets are
+    // Judged before the text is decoded, in code points: 257 of two, three and four octets are
     // refused for their length alone, and 256 are not.
     for unit in ["\u{e9}", "\u{20ac}", "\u{1f600}"] {
         assert!(matches!(
