@@ -59,3 +59,16 @@ jobs:
       # A reader that passes a suite with wrong answers in it tests nothing.
       - name: The reader fails on wrong answers planted in the suite
         run: ./scripts/test-planted.sh
+
+      # The library's IDNA property of every code point, held to the hub's derivation of it. They
+      # part only on a code point that the derivation's Unicode leaves unassigned.
+      - name: The IDNA property of every code point
+        run: |
+          cargo run --locked --release --example idna_table > "$RUNNER_TEMP/idna.txt"
+          python3 -I scripts/check-idna-table.py "$RUNNER_TEMP/idna.txt" \
+            .references/hubs/ltr8-internet/conformance/tools
+
+      # The dearest text of each format is searched for, and the memory of a read and the cost of an
+      # octet are held to what the notes state. The time allows for a machine that is shared.
+      - name: The search for the dearest text
+        run: cargo run --locked --release --example search -- 2.5

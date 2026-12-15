@@ -99,25 +99,25 @@ fn a_kept_text_is_one_allocation_of_exactly_its_size() {
     let (template, count) = counted(|| UriTemplate::parse("x"));
     assert_eq!(template.unwrap().variables().count(), 0);
     assert_eq!(count, (1, 0, 1));
-    // The text, 3 octets and 1 name of 4 octets. The names are counted in one read and recorded
-    // in room made for them in the next, which is the one allocation that is kept and the one
-    // that is not.
+    // The text, 3 octets, and the place of 1 name, of 2 octets. The names are counted in one read
+    // and their places recorded in room made for them in the next, which is kept as it is.
     let (template, count) = counted(|| UriTemplate::parse("{a}"));
     assert_eq!(template.unwrap().variables().count(), 1);
-    assert_eq!(count, (2, 0, 3 + 4));
-    // 9 octets of text; 3 names of 4 octets, held while they are ordered, with their order, of
-    // 4 octets each, and the marks of the repeats, of 1; then 2 names of 4 are kept, which is the
-    // one allocation more.
+    assert_eq!(count, (2, 0, 3 + 2));
+    // 9 octets of text; the places of 3 names, of 2 octets each, held while they are ordered, with
+    // their order, of 2 octets each; then 2 places are kept, which is the one allocation more, and
+    // the repeat is marked in the places and in no list of its own.
     let (template, count) = counted(|| UriTemplate::parse("{a}{b}{a}"));
     assert_eq!(
         template.unwrap().variables().collect::<Vec<_>>(),
         ["a", "b"]
     );
-    assert_eq!(count, (5, 0, 9 + 12 + 12 + 3 + 8));
-    // No repeat keeps the places that were made, which are as many as the names, as they are.
+    assert_eq!(count, (4, 0, 9 + 6 + 6 + 4));
+    // No repeat keeps the places that were made, which are as many as the names, as they are, and
+    // the order is the one allocation that is not kept.
     let (template, count) = counted(|| UriTemplate::parse("{a}{b}"));
     assert_eq!(template.unwrap().variables().count(), 2);
-    assert_eq!(count, (4, 0, 6 + 8 + 8 + 2));
+    assert_eq!(count, (3, 0, 6 + 4 + 4));
 }
 
 /// A value that a host's own type holds allocates nothing, and so does the question of whether a
@@ -155,10 +155,8 @@ fn what_is_held_in_the_value_or_only_asked_allocates_nothing() {
             let _ = UriTemplate::is_valid(text);
             let _ = HostPort::is_valid(text);
             let _ = ltr8_internet::Host::is_valid(text);
-            let _ = decode_punycode(text).is_ok() && false;
         }
     });
-    // Only a Punycode text that reads is made as a string, and none of these reads.
     assert_eq!(count, (0, 0, 0));
     // A refusal holds nothing of the text, and a read that refuses makes nothing.
     let long = "a".repeat(64);

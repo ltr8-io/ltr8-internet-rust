@@ -105,7 +105,11 @@ fn said<T, E: Refusal>(
 }
 
 fn hex(octets: &[u8]) -> String {
-    octets.iter().map(|octet| format!("{octet:02x}")).collect()
+    use std::fmt::Write;
+    octets.iter().fold(String::new(), |mut text, octet| {
+        let _ = write!(text, "{octet:02x}");
+        text
+    })
 }
 
 fn unhex(text: &str) -> Vec<u8> {
@@ -954,7 +958,7 @@ fn judge(case: &Case) -> Result<Asking, String> {
         }
     }
     for (entry, said) in said {
-        if !agrees(&expected, &said, case) {
+        if !agrees(&expected, &said) {
             return Err(format!("{entry}: expected {expected:?}, answered {said:?}"));
         }
     }
@@ -968,7 +972,7 @@ fn judge(case: &Case) -> Result<Asking, String> {
 }
 
 /// An accepted answer holds the value, and the written text where the case states one.
-fn agrees(expected: &Said, said: &Said, case: &Case) -> bool {
+fn agrees(expected: &Said, said: &Said) -> bool {
     match (expected, said) {
         (Said::Accepted(value, written), Said::Accepted(got, got_written)) => {
             if value != got {
@@ -976,10 +980,9 @@ fn agrees(expected: &Said, said: &Said, case: &Case) -> bool {
             }
             match written {
                 Some(written) => got_written.as_deref() == Some(written.as_str()),
-                None => {
-                    let _ = case;
-                    got_written.is_none() || true
-                }
+                // A case states no text where the format writes none, or the library writes one
+                // that the suite does not ask for.
+                None => true,
             }
         }
         _ => expected == said,

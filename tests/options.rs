@@ -391,3 +391,21 @@ fn the_halves_of_a_network_are_the_network_where_the_option_asks_for_overlap_or_
         );
     }
 }
+
+#[test]
+fn a_network_that_another_holds_is_dropped_whichever_starts_with_it() {
+    // The wider network is kept where two start together, whatever order they are given in.
+    for list in [
+        [v4("10.0.0.0/16"), v4("10.0.0.0/8")],
+        [v4("10.0.0.0/8"), v4("10.0.0.0/16")],
+    ] {
+        let parser = Ipv4AddressParser::builder().within(&list).build().unwrap();
+        assert!(parser.is_valid("10.200.0.1"));
+        assert!(!parser.is_valid("11.0.0.1"));
+        let wide = Ipv4AddressParser::builder()
+            .within(&[v4("10.0.0.0/8")])
+            .build()
+            .unwrap();
+        assert_eq!(parser, wide);
+    }
+}

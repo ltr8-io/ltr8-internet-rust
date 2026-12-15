@@ -198,8 +198,8 @@ pub(crate) fn scan_ipv6(t: &[u8], start: usize, to: usize) -> Result<[u8; 16], F
             }
             quad[0] = number as u8;
             scan_ipv4(t, dot, to, 1, &mut quad)?;
-            groups[count] = u16::from(quad[0]) << 8 | u16::from(quad[1]);
-            groups[count + 1] = u16::from(quad[2]) << 8 | u16::from(quad[3]);
+            groups[count] = (u16::from(quad[0]) << 8) | u16::from(quad[1]);
+            groups[count + 1] = (u16::from(quad[2]) << 8) | u16::from(quad[3]);
             count += 2;
             break;
         }

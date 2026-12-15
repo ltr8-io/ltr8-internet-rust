@@ -35,7 +35,7 @@ fn a_refusal_shows_nothing_of_the_text() {
     let m = MARKER;
     let emoji = "\u{1F600}";
     let texts = [
-        format!("{m}"),
+        m.to_string(),
         format!("{m}.example"),
         format!("a.{m}\u{e9}.example"),
         format!("{m}@example.com"),

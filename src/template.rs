@@ -190,14 +190,14 @@ type Fault = (UriTemplateReason, usize);
 /// all that a question of whether needs, and recorded in a second into room made for them.
 enum Names {
     Count(usize),
-    Record(Vec<(u16, u16)>),
+    Record(Vec<u16>),
 }
 
 impl Names {
-    fn push(&mut self, place: (u16, u16)) {
+    fn push(&mut self, start: u16) {
         match self {
             Self::Count(count) => *count += 1,
-            Self::Record(names) => names.push(place),
+            Self::Record(names) => names.push(start),
         }
     }
 }
@@ -266,7 +266,7 @@ fn expression(t: &[u8], mut i: usize, to: usize, names: &mut Names) -> Result<u8
         if needs {
             return Err((UriTemplateReason::VariableName, dot.unwrap_or(i)));
         }
-        names.push((start as u16, (i - start) as u16));
+        names.push(start as u16);
         count += 1;
         let mut modified = false;
         if i < to && t[i] == b':' {
@@ -340,29 +340,43 @@ fn scan(t: &[u8], names: &mut Names) -> Result<u8, Fault> {
     Ok(level)
 }
 
+/// Where the name that starts at `start` ends: a name is followed by what an expression says next,
+/// and none of a name's own characters is one of these.
+fn name_end(t: &[u8], start: u16) -> usize {
+    let start = usize::from(start);
+    t[start..]
+        .iter()
+        .position(|b| matches!(b, b',' | b':' | b'*' | b'}'))
+        .map_or(t.len(), |at| start + at)
+}
+
+/// What marks the place of a name that an earlier one repeats. A name starts before the last octet
+/// of a text of at most 65,536, so no name stands there.
+const REPEAT: u16 = u16::MAX;
+
 /// The names of the template in the order of their first use, each once, in room for them alone.
-fn first_uses(t: &[u8], mut names: Vec<(u16, u16)>) -> Box<[(u16, u16)]> {
-    let name = |&(start, length): &(u16, u16)| {
-        &t[usize::from(start)..usize::from(start) + usize::from(length)]
-    };
+fn first_uses(t: &[u8], mut names: Vec<u16>) -> Box<[u16]> {
+    let name = |&start: &u16| &t[usize::from(start)..name_end(t, start)];
     if names.len() > 1 {
-        let mut order: Vec<u32> = (0..names.len() as u32).collect();
+        // The places are of 16 bits, and so are the order that sorts them and the place of a name
+        // that repeats another, which is marked in the list itself.
+        let mut order: Vec<u16> = (0..names.len() as u16).collect();
         // A stable sort keeps the earlier of two equal names first, and the later is the repeat.
-        order.sort_by(|&a, &b| name(&names[a as usize]).cmp(name(&names[b as usize])));
-        let mut repeat = alloc::vec![false; names.len()];
+        order.sort_by(|&a, &b| name(&names[usize::from(a)]).cmp(name(&names[usize::from(b)])));
         let mut any = false;
-        for pair in order.windows(2) {
-            if name(&names[pair[0] as usize]) == name(&names[pair[1] as usize]) {
-                repeat[pair[1] as usize] = true;
+        // Each name is compared with the first of those equal to it, which is not marked.
+        let mut first = usize::from(order[0]);
+        for &next in &order[1..] {
+            let next = usize::from(next);
+            if name(&names[first]) == name(&names[next]) {
+                names[next] = REPEAT;
                 any = true;
+            } else {
+                first = next;
             }
         }
         if any {
-            let mut at = 0;
-            names.retain(|_| {
-                at += 1;
-                !repeat[at - 1]
-            });
+            names.retain(|&start| start != REPEAT);
             return Box::from(names.as_slice());
         }
     }
@@ -385,9 +399,9 @@ fn first_uses(t: &[u8], mut names: Vec<(u16, u16)>) -> Box<[(u16, u16)]> {
 pub struct UriTemplate {
     text: Box<str>,
     level: u8,
-    /// Where each name stands in the text: its start and its length. A text is at most 65,536
-    /// octets, so both fit.
-    variables: Box<[(u16, u16)]>,
+    /// Where each name starts in the text, once. A text is at most 65,536 octets and a name starts
+    /// before its last, so a start fits 16 bits, and the name ends where the text next says.
+    variables: Box<[u16]>,
 }
 
 impl UriTemplate {
@@ -487,16 +501,15 @@ impl UriTemplate {
 #[derive(Debug, Clone)]
 pub struct Variables<'a> {
     text: &'a str,
-    names: core::slice::Iter<'a, (u16, u16)>,
+    names: core::slice::Iter<'a, u16>,
 }
 
 impl<'a> Iterator for Variables<'a> {
     type Item = &'a str;
 
     fn next(&mut self) -> Option<&'a str> {
-        let &(start, length) = self.names.next()?;
-        let start = usize::from(start);
-        Some(&self.text[start..start + usize::from(length)])
+        let &start = self.names.next()?;
+        Some(&self.text[usize::from(start)..name_end(self.text.as_bytes(), start)])
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {

@@ -103,7 +103,7 @@ fn scan<const N: usize>(t: &[u8]) -> Result<[u8; N], EuiError> {
     }
     let mut octets = [0u8; N];
     for (at, octet) in octets.iter_mut().enumerate() {
-        *octet = hex_value(t[at * 3]) << 4 | hex_value(t[at * 3 + 1]);
+        *octet = (hex_value(t[at * 3]) << 4) | hex_value(t[at * 3 + 1]);
     }
     Ok(octets)
 }
