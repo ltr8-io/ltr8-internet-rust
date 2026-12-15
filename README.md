@@ -107,11 +107,11 @@ errata were not read. A reading of the standards is left to the reviewer, and to
 
 ## Lengths
 
-The limits are the library's, and not the standards': the standards bound a label, a host name, a
-mailbox's local part and its domain, and a Punycode text has none of its own, but they bound no
-reference, template or whole mailbox. A type that has an option for it has a default maximum, which a caller can raise to
-eight times it and no further. A length is octets of UTF-8, as the text is written, and is judged
-before any octet is read, `min_length` first.
+The limits are the library's, and not the standards': the standards bound a label, a host name,
+and a mailbox's local part and domain, but no reference, template or whole mailbox. A type that
+has an option for it has a default maximum, which a caller can raise to eight times it and no
+further. A length is octets of UTF-8, as the text is written, and is judged before any octet is
+read, `min_length` first.
 
 | Type | Default | Upper bound |
 |---|---|---|
