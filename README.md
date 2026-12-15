@@ -91,8 +91,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 A text is anything that gives its bytes (`T: AsRef<[u8]> + ?Sized`), and an index counts bytes. The
 text may be no UTF-8: an octet that is none is refused where it stands, as any other character
-that the text may not hold there is. Every reason has a stable
-`code()` and a `name()`, and every public enum is `#[non_exhaustive]`. The parsers of a family of
+that the text may not hold there is. Every reason has a stable `code()` and a `name()`, and every
+public enum is `#[non_exhaustive]`. The parsers of a family of
 options are values: parsers made of the same options once resolved are equal, and a setter at its
 default is the same as one left out.
 
@@ -107,8 +107,9 @@ errata were not read. A reading of the standards is left to the reviewer, and to
 
 ## Lengths
 
-The limits are the library's, and not the standards': a standard bounds a host name and a label,
-and no more. A type that has an option for it has a default maximum, which a caller can raise to
+The limits are the library's, and not the standards': the standards bound a label, a host name, a
+mailbox's local part and its domain, and a Punycode text has none of its own, but they bound no
+reference, template or whole mailbox. A type that has an option for it has a default maximum, which a caller can raise to
 eight times it and no further. A length is octets of UTF-8, as the text is written, and is judged
 before any octet is read, `min_length` first.
 
@@ -123,8 +124,8 @@ before any octet is read, `min_length` first.
   max_length option admits". A text that is malformed is a `Syntax` refusal with a reason and an
   index, so the two are told apart by the variant. The `is_valid` of a parser answers only whether.
 - **The mailbox row** applies only with `allow_dot_atom_domain`. Without it the standards bound the
-  local part (64 octets) and the domain (253 octets as A-labels), and `min_length` and `max_length`
-  are not judged.
+  local part (64 octets, RFC 5321) and the domain (253 octets as A-labels), and a builder given
+  `min_length` or `max_length` makes no parser: `build()` gives a `BuildError`.
 - **A host name and Punycode have no length option**, so the eight-times rule does not apply and
   their length is not judged before the text is read. A host name is bounded by the standard's own
   limits, 63 octets a label and 253 octets a name, as A-labels, and a longer text is refused as a

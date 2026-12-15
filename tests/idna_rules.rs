@@ -14,10 +14,16 @@ fn refused(text: &str) -> HostNameReason {
 }
 
 #[test]
-fn a_zero_width_non_joiner_stands_before_a_letter_that_joins_to_its_left() {
-    // BEH joins both ways, ALEF joins to its left alone (RFC 5892 appendix A.1).
+fn a_zero_width_non_joiner_stands_after_a_letter_that_joins_on_its_left_and_before_one_that_joins_on_its_right()
+ {
+    // RFC 5892 appendix A.1 wants a Left_Joining or Dual_Joining letter before the ZWNJ and a
+    // Right_Joining or Dual_Joining one after it: BEH is D, ALEF is R.
     assert!(HostName::parse("\u{628}\u{200c}\u{627}").is_ok());
     // HAMZA joins to neither side, so the rule is not met.
+    // U+A872 is Left_Joining and U+1820 Dual_Joining.
+    assert!(HostName::parse("\u{a872}\u{200c}\u{1820}").is_ok());
+    // A transparent mark between the ZWNJ and the ALEF is skipped by the context.
+    assert!(HostName::parse("\u{628}\u{200c}\u{64b}\u{627}").is_ok());
     assert_eq!(
         refused("\u{628}\u{200c}\u{621}"),
         HostNameReason::CharacterNotPermitted
