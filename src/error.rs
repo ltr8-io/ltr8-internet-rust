@@ -1,0 +1,171 @@
+//! The refusals of every format, made by two macros so that each is the same shape: an enum of
+//! reasons or of options, each variant with the stable name the hub's suite uses.
+
+use core::error::Error;
+use core::fmt;
+
+/// Options that make no parser. Its message says which and why.
+///
+/// Its field is private, so that a program cannot make one, and a reason can be added:
+///
+/// ```compile_fail,E0423
+/// let _ = ltr8_internet::BuildError("no reason");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct BuildError(pub(crate) &'static str);
+
+impl fmt::Display for BuildError {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl Error for BuildError {}
+
+/// An enum of names the suite states: `code()` is the name, `Display` a message that holds no
+/// character of any text, and `ALL` lists the members. The enum is `#[non_exhaustive]`, which a
+/// doctest holds, beside one that compiles.
+macro_rules! code_enum {
+    (
+        $(#[$meta:meta])*
+        $name:ident, $method:ident, $what:literal {
+            $( $(#[$vmeta:meta])* $variant:ident = $code:literal => $message:literal ),+ $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        #[doc = ""]
+        #[doc = concat!("`#[non_exhaustive]`: a `match` outside the crate has an arm for what a later")]
+        #[doc = "version adds. Each of these compiles, and the second does not:"]
+        #[doc = ""]
+        #[doc = "```"]
+        #[doc = concat!("use ltr8_internet::", stringify!($name), ";")]
+        #[doc = concat!("fn f(x: ", stringify!($name), ") -> u8 {")]
+        #[doc = "    match x {"]
+        $( #[doc = concat!("        ", stringify!($name), "::", stringify!($variant), " => 0,")] )+
+        #[doc = "        _ => 99,"]
+        #[doc = "    }"]
+        #[doc = "}"]
+        #[doc = "```"]
+        #[doc = ""]
+        #[doc = "```compile_fail,E0004"]
+        #[doc = concat!("use ltr8_internet::", stringify!($name), ";")]
+        #[doc = concat!("fn f(x: ", stringify!($name), ") -> u8 {")]
+        #[doc = "    match x {"]
+        $( #[doc = concat!("        ", stringify!($name), "::", stringify!($variant), " => 0,")] )+
+        #[doc = "    }"]
+        #[doc = "}"]
+        #[doc = "```"]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[non_exhaustive]
+        pub enum $name {
+            $( $(#[$vmeta])* $variant, )+
+        }
+
+        impl $name {
+            /// Every member, in the order of the enum.
+            pub const ALL: &'static [Self] = &[ $( Self::$variant, )+ ];
+
+            #[doc = concat!("The ", $what, " as the hub's suite names it.")]
+            #[must_use]
+            pub const fn $method(self) -> &'static str {
+                match self {
+                    $( Self::$variant => $code, )+
+                }
+            }
+
+            const fn message(self) -> &'static str {
+                match self {
+                    $( Self::$variant => $message, )+
+                }
+            }
+        }
+
+        impl ::core::fmt::Display for $name {
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                f.write_str(self.message())
+            }
+        }
+    };
+}
+
+/// An error that is a refusal of a text or of a value by the options: its two variants, whose
+/// fields are `#[non_exhaustive]` so that a member can be added, and which a program cannot make.
+macro_rules! refusal_error {
+    (
+        $(#[$meta:meta])*
+        $name:ident, $reason:ident, $constraint:ident, $index:ty, $syntax:literal, $constraint_text:literal
+    ) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[non_exhaustive]
+        pub enum $name {
+            #[doc = $syntax]
+            #[non_exhaustive]
+            Syntax {
+                /// What is wrong.
+                reason: $reason,
+                /// Where, in bytes from the start of what was read, which stands before a
+                /// character.
+                index: $index,
+            },
+            #[doc = $constraint_text]
+            #[non_exhaustive]
+            Constraint {
+                /// The option that is broken.
+                constraint: $constraint,
+            },
+        }
+
+        impl ::core::fmt::Display for $name {
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                match self {
+                    Self::Syntax { reason, index } => {
+                        write!(f, "{reason}")?;
+                        $crate::error::at(f, *index)
+                    }
+                    Self::Constraint { constraint } => {
+                        // A length is said in octets of UTF-8, which is what the options count.
+                        match constraint.name() {
+                            "min_length" => f.write_str(
+                                "fewer octets of UTF-8 than the min_length option admits",
+                            ),
+                            "max_length" => f.write_str(
+                                "more octets of UTF-8 than the max_length option admits",
+                            ),
+                            name => write!(f, "the {name} option refuses it"),
+                        }
+                    }
+                }
+            }
+        }
+
+        impl Error for $name {}
+    };
+}
+
+/// A place in a message: `, at byte 5`, for an index that is a number or that may be none.
+pub(crate) trait Place {
+    fn place(&self) -> Option<usize>;
+}
+
+impl Place for usize {
+    fn place(&self) -> Option<usize> {
+        Some(*self)
+    }
+}
+
+impl Place for Option<usize> {
+    fn place(&self) -> Option<usize> {
+        *self
+    }
+}
+
+pub(crate) fn at(f: &mut fmt::Formatter<'_>, index: impl Place) -> fmt::Result {
+    match index.place() {
+        Some(index) => write!(f, ", at byte {index}"),
+        None => Ok(()),
+    }
+}
+
+pub(crate) use code_enum;
+pub(crate) use refusal_error;

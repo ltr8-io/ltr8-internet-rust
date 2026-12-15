@@ -1,0 +1,238 @@
+//! What a read allocates, counted by an allocator of the test's own. The count is of the calling
+//! thread, so no other test of the process is in it.
+
+#![allow(unsafe_code)]
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+use ltr8_internet::{
+    HostName, HostPort, Ipv4Network, Ipv6Network, Iri, Mailbox, UriTemplate, Value,
+    decode_punycode, encode_punycode, eui48_text, parse_eui48, parse_ipv4, parse_ipv6,
+};
+
+thread_local! {
+    /// The allocations, reallocations and bytes asked for, of this thread.
+    static COUNT: Cell<(usize, usize, usize)> = const { Cell::new((0, 0, 0)) };
+}
+
+struct Counting;
+
+fn add(allocations: usize, reallocations: usize, bytes: usize) {
+    // A thread that is being torn down has no count, and is not one of the test's.
+    let _ = COUNT.try_with(|count| {
+        let (a, r, b) = count.get();
+        count.set((a + allocations, r + reallocations, b + bytes));
+    });
+}
+
+// SAFETY: every call is the system allocator's, and the count is of a `Cell` of the thread.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        add(1, 0, layout.size());
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        add(0, 1, new_size);
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        add(1, 0, layout.size());
+        unsafe { System.alloc_zeroed(layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+/// The allocations, reallocations and bytes of a call.
+fn counted<T>(call: impl FnOnce() -> T) -> (T, (usize, usize, usize)) {
+    COUNT.with(|count| count.set((0, 0, 0)));
+    let answer = call();
+    (answer, COUNT.with(Cell::get))
+}
+
+/// A host name is kept in one allocation of the two forms' octets, and the A-label form alone is
+/// kept for a name of ASCII: the one form is the text.
+#[test]
+fn a_host_name_is_one_allocation_of_the_size_it_keeps() {
+    // `example.com` is kept once, as its ASCII, 11 octets.
+    let (name, count) = counted(|| HostName::parse("Example.COM"));
+    assert_eq!(name.unwrap().unicode(), "example.com");
+    assert_eq!(count, (1, 0, 11));
+    // `xn--bcher-kva.example` is 21 octets and `b\u{fc}cher.example` 15.
+    let (name, count) = counted(|| HostName::parse("B\u{fc}cher.example"));
+    assert_eq!(name.unwrap().ascii(), "xn--bcher-kva.example");
+    assert_eq!(count, (1, 0, 21 + 15));
+    // The same name given as its A-label is kept in the same size.
+    let (name, count) = counted(|| HostName::parse("xn--bcher-kva.example"));
+    assert_eq!(name.unwrap().unicode(), "b\u{fc}cher.example");
+    assert_eq!(count, (1, 0, 21 + 15));
+    // A host and port keeps its host, and its port is held in the value.
+    let (host_port, count) = counted(|| HostPort::parse("B\u{fc}cher.example:80"));
+    assert_eq!(host_port.unwrap().port(), Some(80));
+    assert_eq!(count, (1, 0, 21 + 15));
+    // An address of a host is held in the value, and allocates nothing.
+    let (_, count) = counted(|| HostPort::parse("[2001:db8::1]:80"));
+    assert_eq!(count, (0, 0, 0));
+    let (_, count) = counted(|| HostPort::parse("192.0.2.1"));
+    assert_eq!(count, (0, 0, 0));
+}
+
+/// A mailbox, a reference and a template keep their text, which is the one allocation of the size
+/// of the text; a template keeps the places of its names beside it, each once.
+#[test]
+fn a_kept_text_is_one_allocation_of_exactly_its_size() {
+    let (mailbox, count) = counted(|| Mailbox::parse("a@example.com"));
+    assert_eq!(mailbox.unwrap().domain(), "example.com");
+    assert_eq!(count, (1, 0, 13));
+    let (iri, count) = counted(|| Iri::parse_uri("http://a/b?c#d"));
+    assert_eq!(iri.unwrap().path(), "/b");
+    assert_eq!(count, (1, 0, 14));
+    let (iri, count) = counted(|| Iri::parse_iri("//h/\u{e9}"));
+    assert_eq!(iri.unwrap().host(), Some("h"));
+    assert_eq!(count, (1, 0, 6));
+    // The text, and no name: no allocation for the places.
+    let (template, count) = counted(|| UriTemplate::parse("x"));
+    assert_eq!(template.unwrap().variables().count(), 0);
+    assert_eq!(count, (1, 0, 1));
+    // The text, 3 octets, and the place of 1 name, of 2 octets. The names are counted in one read
+    // and their places recorded in room made for them in the next, which is kept as it is.
+    let (template, count) = counted(|| UriTemplate::parse("{a}"));
+    assert_eq!(template.unwrap().variables().count(), 1);
+    assert_eq!(count, (2, 0, 3 + 2));
+    // 9 octets of text; the places of 3 names, of 2 octets each, held while they are ordered, with
+    // their order, of 2 octets each; then 2 places are kept, which is the one allocation more, and
+    // the repeat is marked in the places and in no list of its own.
+    let (template, count) = counted(|| UriTemplate::parse("{a}{b}{a}"));
+    assert_eq!(
+        template.unwrap().variables().collect::<Vec<_>>(),
+        ["a", "b"]
+    );
+    assert_eq!(count, (4, 0, 9 + 6 + 6 + 4));
+    // No repeat keeps the places that were made, which are as many as the names, as they are, and
+    // the order is the one allocation that is not kept.
+    let (template, count) = counted(|| UriTemplate::parse("{a}{b}"));
+    assert_eq!(template.unwrap().variables().count(), 2);
+    assert_eq!(count, (3, 0, 6 + 4 + 4));
+}
+
+/// A value that a host's own type holds allocates nothing, and so does the question of whether a
+/// text is of a format, and so does a refusal.
+#[test]
+fn what_is_held_in_the_value_or_only_asked_allocates_nothing() {
+    let (_, count) = counted(|| {
+        let _ = parse_ipv4("1.2.3.4").unwrap();
+        let _ = parse_ipv6("2001:db8::1").unwrap();
+        let _ = Ipv4Network::parse("10.0.0.0/8").unwrap();
+        let _ = Ipv6Network::parse("::/0").unwrap();
+        let _ = parse_eui48("00-00-00-00-00-00").unwrap();
+    });
+    assert_eq!(count, (0, 0, 0));
+    let texts = [
+        "example.com",
+        "B\u{fc}cher.example",
+        "xn--bcher-kva.example",
+        "\u{5d0}\u{5d1}.example",
+        "a@example.com",
+        "http://a/b?c#d",
+        "{a}{b}{a}{+c,d:3}",
+        "[::1]:80",
+        "x..y",
+        "a@@b",
+        "\u{10ffff}",
+        "http://[::1",
+    ];
+    let (_, count) = counted(|| {
+        for text in texts {
+            let _ = HostName::is_valid(text);
+            let _ = Mailbox::is_valid(text);
+            let _ = Iri::is_uri(text);
+            let _ = Iri::is_iri(text);
+            let _ = UriTemplate::is_valid(text);
+            let _ = HostPort::is_valid(text);
+            let _ = ltr8_internet::Host::is_valid(text);
+        }
+    });
+    assert_eq!(count, (0, 0, 0));
+    // A refusal holds nothing of the text, and a read that refuses makes nothing.
+    let long = "a".repeat(64);
+    let (_, count) = counted(|| {
+        for text in [
+            "x..y",
+            "b\u{fc}cher..example",
+            "\u{b7}",
+            "a b",
+            "xn--a",
+            "-a",
+            long.as_str(),
+        ] {
+            assert!(HostName::parse(text).is_err(), "{text}");
+        }
+        for text in ["a@@b", "@a", "a@", "a..b@c", "a@-b"] {
+            assert!(Mailbox::parse(text).is_err(), "{text}");
+        }
+        for text in ["http://[::1", "a b", "%zz", "http://h:p"] {
+            assert!(Iri::parse_uri(text).is_err(), "{text}");
+        }
+        assert!(Iri::parse_uri("\u{e9}").is_err());
+        for text in ["{a", "{=a}", "{a:0}", "a b", "{a,}"] {
+            assert!(UriTemplate::parse(text).is_err(), "{text}");
+        }
+        for text in ["", "[::1", "a:b:c", "a:70000"] {
+            assert!(HostPort::parse(text).is_err(), "{text}");
+        }
+        assert!(decode_punycode("\u{e9}").is_err());
+        assert!(parse_ipv4("1.2.3").is_err());
+        assert!(parse_eui48("00").is_err());
+    });
+    assert_eq!(count, (0, 0, 0));
+}
+
+/// A text that is written is made once and kept at its size: the string of an expansion is grown as
+/// it is written, in the doublings of a `String`, and shrunk to the text that it holds; Punycode
+/// is made in the room it needs.
+#[test]
+fn a_text_that_is_written_is_kept_at_its_size() {
+    let template = UriTemplate::parse("{/list*,path:4}{?x,y}").unwrap();
+    let variables = |name: &str| match name {
+        "list" => Some(Value::List(vec!["red".into(), "green".into()])),
+        "path" => Some(Value::String("/foo/bar".into())),
+        "x" => Some(Value::String("1024".into())),
+        _ => None,
+    };
+    // What the caller's own function allocates is the caller's, and is taken away.
+    let (_, given) = counted(|| {
+        for name in ["list", "path", "x", "y"] {
+            let _ = variables(name);
+        }
+    });
+    let (text, count) = counted(|| template.expand(variables));
+    let text = text.unwrap();
+    assert_eq!(text, "/red/green/%2Ffoo?x=1024");
+    assert_eq!(text.capacity(), text.len());
+    // The growth of a `String` is by doubling from 8, so a text of 24 octets is made in 8, 16
+    // and 32 and shrunk to 24, and nothing more.
+    let count = (count.0 - given.0, count.1 - given.1, count.2 - given.2);
+    assert_eq!(count, (1, 3, 8 + 16 + 32 + 24));
+    // Nothing to write is nothing allocated.
+    let (text, count) = counted(|| UriTemplate::parse("x").unwrap().expand(|_| None));
+    assert_eq!(text.unwrap(), "x");
+    let _ = count;
+    let (_, count) = counted(|| template.expand(|_| None).unwrap());
+    assert_eq!(count, (0, 0, 0));
+    // The text of a network, an EUI and an Punycode label, each made at its size.
+    let (text, count) = counted(|| eui48_text(&[0, 0, 0x5e, 0, 0x53, 0]));
+    assert_eq!(text.len(), 17);
+    assert_eq!(count, (1, 0, 17));
+    let (text, count) = counted(|| encode_punycode("\u{644}\u{64a}\u{647}"));
+    let text = text.unwrap();
+    assert_eq!(text.capacity(), text.len());
+    assert_eq!(count.0, 1);
+    let (text, count) = counted(|| decode_punycode("egbpdaj6bu4bxfgehfvwxn"));
+    assert_eq!(text.unwrap().capacity(), 34);
+    assert_eq!(count, (1, 0, 34));
+}

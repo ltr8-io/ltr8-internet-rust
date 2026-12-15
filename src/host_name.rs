@@ -1,0 +1,566 @@
+//! Host names by IDNA2008 (RFC 5890 to 5893) over RFC 1123 section 2.1's labels, with nothing
+//! mapped: UTS #46 is not applied. A name is read once, label by label, and kept as its two forms.
+
+use alloc::boxed::Box;
+use core::error::Error;
+use core::fmt;
+use core::str::FromStr;
+
+use crate::error::{BuildError, code_enum, refusal_error};
+use crate::idna::{
+    Layout, breaks_bidi_rule, character_violation, has_right_to_left, is_decimal_number,
+    layout_problem,
+};
+use crate::punycode::{self, Label};
+use crate::text::{decode, to_char};
+
+code_enum! {
+    /// Why a text is refused as a host name. The whole text is judged first, then each label from
+    /// the left, then the name.
+    HostNameReason, code, "reason" {
+        /// The text is empty. The index is 0.
+        Empty = "EMPTY" => "the name is empty",
+        /// A `%`. The index is the first.
+        PercentEncoded = "PERCENT_ENCODED" => "a percent sign",
+        /// The text ends in `.`. The index is that `.`.
+        TrailingDot = "TRAILING_DOT" => "a trailing dot",
+        /// Two dots together, or a leading one. The index is the empty label's place.
+        EmptyLabel = "EMPTY_LABEL" => "an empty label",
+        /// A label beginning `xn--` whose rest is no Punycode, decodes to ASCII alone, or does not
+        /// encode back to itself. The index is the label's start.
+        NotAnALabel = "NOT_AN_A_LABEL" => "a label that begins xn-- and is no A-label",
+        /// In a label of ASCII, other than a letter, a digit or a hyphen. The index is that
+        /// character.
+        LabelCharacter = "LABEL_CHARACTER" => "a character that no label of ASCII holds",
+        /// A label that begins or ends with a hyphen. The index is that hyphen.
+        LabelHyphen = "LABEL_HYPHEN" => "a label that begins or ends with a hyphen",
+        /// `--` in a label's third and fourth places. The index is the third place.
+        ReservedHyphens = "RESERVED_HYPHENS" => "hyphens in the third and fourth places",
+        /// A U-label that is not in NFC. The index is the label's start.
+        NotNfc = "NOT_NFC" => "a label that is not in NFC",
+        /// A U-label that begins with a mark. The index is the label's start.
+        LeadingCombiningMark = "LEADING_COMBINING_MARK" => "a label that begins with a mark",
+        /// A code point that RFC 5892 does not permit where it stands. The index is that code
+        /// point.
+        CharacterNotPermitted = "CHARACTER_NOT_PERMITTED"
+            => "a character that IDNA2008 does not permit here",
+        /// A label of more than 63 octets as an A-label, judged first of a label's reasons where
+        /// its size alone tells. The index is the label's start.
+        LabelTooLong = "LABEL_TOO_LONG" => "a label of more than 63 octets as an A-label",
+        /// The last label, as a U-label, begins with a decimal digit. The index is the last
+        /// label's start.
+        LastLabelDigit = "LAST_LABEL_DIGIT" => "a last label that begins with a digit",
+        /// A name that holds right-to-left text and a label that breaks RFC 5893's rule. The index
+        /// is the first such label's start.
+        BidiRule = "BIDI_RULE" => "a label that breaks the Bidi rule",
+        /// A name of more than 253 octets as A-labels. It has no index.
+        NameTooLong = "NAME_TOO_LONG" => "a name of more than 253 octets as A-labels",
+    }
+}
+
+code_enum! {
+    /// The option that a host name breaks.
+    HostNameConstraint, name, "option" {
+        /// The name holds an A-label or a U-label, which `allow_idn` set to `false` refuses.
+        AllowIdn = "allow_idn" => "the name holds an A-label or a U-label",
+    }
+}
+
+refusal_error! {
+    /// A text refused as a host name, or a name that a parser's options refuse.
+    ///
+    /// A refusal holds nothing of the text, so it is safe to log. Both variants are
+    /// `#[non_exhaustive]`:
+    ///
+    /// ```compile_fail,E0639
+    /// use ltr8_internet::{HostNameError, HostNameReason};
+    /// let _ = HostNameError::Syntax { reason: HostNameReason::Empty, index: None };
+    /// ```
+    ///
+    /// ```compile_fail,E0639
+    /// use ltr8_internet::{HostNameConstraint, HostNameError};
+    /// let _ = HostNameError::Constraint { constraint: HostNameConstraint::AllowIdn };
+    /// ```
+    ///
+    /// ```
+    /// use ltr8_internet::{HostNameError, HostNameReason};
+    /// fn f(error: HostNameError) -> Option<(HostNameReason, Option<usize>)> {
+    ///     match error {
+    ///         HostNameError::Syntax { reason, index, .. } => Some((reason, index)),
+    ///         _ => None,
+    ///     }
+    /// }
+    /// ```
+    HostNameError, HostNameReason, HostNameConstraint, Option<usize>,
+    "The text is no host name.",
+    "The text is a host name that the parser's options refuse."
+}
+
+pub(crate) type Fault = (HostNameReason, Option<usize>);
+
+/// The most octets of a name as A-labels, RFC 1035 section 2.3.4.
+const NAME_MAX: usize = 253;
+/// The most octets of a label as an A-label.
+const LABEL_MAX: usize = 63;
+/// A name of at most `NAME_MAX` octets as A-labels is at most four times that as U-labels: every
+/// character of a U-label is an octet or more of its A-label.
+const UNICODE_MAX: usize = 4 * NAME_MAX;
+
+/// The two forms of a name, built on the stack as its labels are read, so that a name that is
+/// kept is made in one allocation and one that is only asked about in none.
+pub(crate) struct Forms {
+    ascii: [u8; NAME_MAX],
+    unicode: [u8; UNICODE_MAX],
+    ascii_length: usize,
+    unicode_length: usize,
+    pub(crate) internationalized: bool,
+}
+
+impl Forms {
+    pub(crate) const fn new() -> Self {
+        Self {
+            ascii: [0; NAME_MAX],
+            unicode: [0; UNICODE_MAX],
+            ascii_length: 0,
+            unicode_length: 0,
+            internationalized: false,
+        }
+    }
+
+    /// Counts the octets of an A-label, and keeps them while the name is short enough to be one.
+    fn add_ascii(&mut self, bytes: &[u8]) {
+        if self.ascii_length + bytes.len() <= NAME_MAX {
+            self.ascii[self.ascii_length..self.ascii_length + bytes.len()].copy_from_slice(bytes);
+        }
+        self.ascii_length += bytes.len();
+    }
+
+    fn add_unicode(&mut self, character: u32) {
+        let mut buffer = [0u8; 4];
+        let bytes = to_char(character).map_or(&b""[..], |c| c.encode_utf8(&mut buffer).as_bytes());
+        if self.unicode_length + bytes.len() <= UNICODE_MAX {
+            self.unicode[self.unicode_length..self.unicode_length + bytes.len()]
+                .copy_from_slice(bytes);
+        }
+        self.unicode_length += bytes.len();
+    }
+
+    pub(crate) fn ascii(&self) -> &[u8] {
+        &self.ascii[..self.ascii_length]
+    }
+
+    pub(crate) fn unicode(&self) -> &[u8] {
+        &self.unicode[..self.unicode_length]
+    }
+}
+
+/// One label: its characters folded to lower case, and the byte each starts at.
+struct Characters {
+    label: Label<64>,
+    offsets: [u8; 64],
+    non_ascii: bool,
+}
+
+/// Reads a label's characters from `start` to the next `.`, or to the end, or until they are more
+/// than a label may hold, which is `None`.
+fn characters(t: &[u8], start: usize) -> (Option<Characters>, usize) {
+    let mut found = Characters {
+        label: Label::new(),
+        offsets: [0; 64],
+        non_ascii: false,
+    };
+    let mut at = start;
+    while at < t.len() && t[at] != b'.' {
+        let (c, size) = decode(t, at);
+        if found.label.length > LABEL_MAX - 1 {
+            return (None, at);
+        }
+        let c = if (0x41..=0x5A).contains(&c) {
+            c + 32
+        } else {
+            c
+        };
+        found.offsets[found.label.length] = (at - start) as u8;
+        found.non_ascii |= c >= 0x80;
+        found.label.push(c);
+        at += size;
+    }
+    // A label of a character beyond ASCII is of 59 at most: `xn--` and an octet a character.
+    if found.non_ascii && found.label.length > LABEL_MAX - 4 {
+        return (None, at);
+    }
+    (Some(found), at)
+}
+
+fn layout_fault(problem: &Layout) -> (HostNameReason, usize) {
+    match problem {
+        Layout::NotNfc => (HostNameReason::NotNfc, 0),
+        Layout::ReservedHyphens(at) => (HostNameReason::ReservedHyphens, *at),
+        Layout::LabelHyphen(at) => (HostNameReason::LabelHyphen, *at),
+        Layout::LeadingMark => (HostNameReason::LeadingCombiningMark, 0),
+    }
+}
+
+/// RFC 5891 section 5.4's checks over a folded U-label: the reason, and a place in characters.
+fn u_label_problem(label: &[u32]) -> Option<(HostNameReason, usize)> {
+    if let Some(problem) = layout_problem(label) {
+        return Some(layout_fault(&problem));
+    }
+    character_violation(label).map(|at| (HostNameReason::CharacterNotPermitted, at))
+}
+
+/// RFC 1123's letters, digits and hyphens: the first fault of a label of ASCII that is no A-label.
+fn ldh_problem(label: &[u32]) -> Option<(HostNameReason, usize)> {
+    for (at, &c) in label.iter().enumerate() {
+        if !matches!(c, 0x61..=0x7A | 0x30..=0x39 | 0x2D) {
+            return Some((HostNameReason::LabelCharacter, at));
+        }
+    }
+    if label[0] == 0x2D {
+        return Some((HostNameReason::LabelHyphen, 0));
+    }
+    if label[label.len() - 1] == 0x2D {
+        return Some((HostNameReason::LabelHyphen, label.len() - 1));
+    }
+    if label.len() >= 4 && label[2] == 0x2D && label[3] == 0x2D {
+        return Some((HostNameReason::ReservedHyphens, 2));
+    }
+    None
+}
+
+/// Judges the text as a host name, and writes its two forms. A name is judged by the whole text
+/// first, then label by label, then as a name.
+pub(crate) fn scan(t: &[u8], forms: &mut Forms) -> Result<(), Fault> {
+    use HostNameReason::{
+        BidiRule, EmptyLabel, LabelTooLong, LastLabelDigit, NameTooLong, NotAnALabel,
+    };
+    if t.is_empty() {
+        return Err((HostNameReason::Empty, Some(0)));
+    }
+    if let Some(at) = t.iter().position(|&c| c == b'%') {
+        return Err((HostNameReason::PercentEncoded, Some(at)));
+    }
+    if t[t.len() - 1] == b'.' {
+        return Err((HostNameReason::TrailingDot, Some(t.len() - 1)));
+    }
+    let mut start = 0;
+    let (mut last_start, mut last_first);
+    let mut some_right_to_left = false;
+    let mut first_breaking: Option<usize> = None;
+    loop {
+        if t[start] == b'.' {
+            return Err((EmptyLabel, Some(start)));
+        }
+        let (found, end) = characters(t, start);
+        let Some(found) = found else {
+            return Err((LabelTooLong, Some(start)));
+        };
+        let chars = found.label.as_slice();
+        if start > 0 {
+            forms.add_ascii(b".");
+            forms.add_unicode(u32::from(b'.'));
+        }
+        let (breaks, right_to_left);
+        if !found.non_ascii {
+            let mut ascii = [0u8; 64];
+            for (at, &c) in chars.iter().enumerate() {
+                ascii[at] = c as u8;
+            }
+            let ascii = &ascii[..chars.len()];
+            if ascii.starts_with(b"xn--") {
+                let rest = &ascii[4..];
+                let mut decoded = Label::<64>::new();
+                let read = punycode::decode(rest, &mut decoded);
+                let u_label = decoded.as_slice();
+                if read.is_err() || u_label.iter().all(|&c| c < 0x80) {
+                    return Err((NotAnALabel, Some(start)));
+                }
+                if let Some((reason, _)) = u_label_problem(u_label) {
+                    return Err((reason, Some(start)));
+                }
+                // The A-label is held to the encoding of the label it decodes to. No text can fail
+                // this and read: a Punycode text has one decoding per label and one encoding per
+                // decoding, which a search of every text of up to 4 characters and 22 million
+                // random ones of up to 25 found true. The check stays as a defence against a
+                // change of the decoder.
+                let mut again = [0u8; 64];
+                if punycode::encode(u_label, &mut again) != Some(rest.len())
+                    || &again[..rest.len()] != rest
+                {
+                    return Err((NotAnALabel, Some(start)));
+                }
+                forms.internationalized = true;
+                forms.add_ascii(ascii);
+                for &c in u_label {
+                    forms.add_unicode(c);
+                }
+                right_to_left = has_right_to_left(u_label);
+                breaks = breaks_bidi_rule(u_label);
+                last_first = u_label[0];
+            } else {
+                if let Some((reason, at)) = ldh_problem(chars) {
+                    return Err((reason, Some(start + at)));
+                }
+                forms.add_ascii(ascii);
+                for &c in chars {
+                    forms.add_unicode(c);
+                }
+                // Such a label has the classes L, EN and ES alone, so the rule fails where its
+                // first character is a digit.
+                breaks = chars[0] <= u32::from(b'9');
+                right_to_left = false;
+                last_first = chars[0];
+            }
+        } else {
+            if let Some((reason, at)) = u_label_problem(chars) {
+                return Err((reason, Some(start + usize::from(found.offsets[at]))));
+            }
+            let mut digits = [0u8; 64];
+            let Some(length) = punycode::encode(chars, &mut digits[..LABEL_MAX - 4]) else {
+                return Err((LabelTooLong, Some(start)));
+            };
+            forms.internationalized = true;
+            forms.add_ascii(b"xn--");
+            forms.add_ascii(&digits[..length]);
+            for &c in chars {
+                forms.add_unicode(c);
+            }
+            right_to_left = has_right_to_left(chars);
+            breaks = breaks_bidi_rule(chars);
+            last_first = chars[0];
+        }
+        some_right_to_left |= right_to_left;
+        if breaks && first_breaking.is_none() {
+            first_breaking = Some(start);
+        }
+        last_start = start;
+        if end == t.len() {
+            break;
+        }
+        start = end + 1;
+    }
+    if is_decimal_number(last_first) {
+        return Err((LastLabelDigit, Some(last_start)));
+    }
+    if forms.internationalized && some_right_to_left {
+        if let Some(at) = first_breaking {
+            return Err((BidiRule, Some(at)));
+        }
+    }
+    if forms.ascii_length > NAME_MAX {
+        return Err((NameTooLong, None));
+    }
+    Ok(())
+}
+
+/// A host name: its A-label form and its U-label form, both in lower case. Two names are equal when
+/// their A-label forms are, and the U-label form follows from it.
+///
+/// A name is kept in one allocation of the size of its two forms, which is one form where the name
+/// has no label beyond ASCII.
+///
+/// ```
+/// use ltr8_internet::HostName;
+///
+/// let name = HostName::parse("Stra\u{df}e.Example")?;
+/// assert_eq!(name.ascii(), "xn--strae-oqa.example");
+/// assert_eq!(name.unicode(), "stra\u{df}e.example");
+/// assert_eq!(name.to_string(), "stra\u{df}e.example");
+/// # Ok::<(), ltr8_internet::HostNameError>(())
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct HostName {
+    /// The A-label form, then the U-label form where the name has a label beyond ASCII.
+    text: Box<str>,
+    ascii_length: usize,
+}
+
+impl HostName {
+    /// Reads a host name with no option: any name, IDNA2008's.
+    ///
+    /// A text is anything that gives its bytes, a `str` or octets that may be no UTF-8, and an
+    /// index counts bytes. A range of a larger text is read from a slice of it, and an index
+    /// counts from the slice's start.
+    ///
+    /// # Errors
+    ///
+    /// The text is no host name, with the [`HostNameReason`] and the index of the character, the
+    /// label or the name it names.
+    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, HostNameError> {
+        HostNameParser::ANY.parse(text)
+    }
+
+    /// Whether the text is a host name that [`parse`](Self::parse) reads.
+    #[must_use]
+    pub fn is_valid<T: AsRef<[u8]> + ?Sized>(text: &T) -> bool {
+        HostNameParser::ANY.is_valid(text)
+    }
+
+    pub(crate) fn from_forms(forms: &Forms) -> Self {
+        let ascii = forms.ascii();
+        let mut text = alloc::string::String::with_capacity(
+            ascii.len()
+                + if forms.internationalized {
+                    forms.unicode().len()
+                } else {
+                    0
+                },
+        );
+        // The forms are written from characters and ASCII, so both are UTF-8.
+        text.push_str(core::str::from_utf8(ascii).unwrap_or(""));
+        if forms.internationalized {
+            text.push_str(core::str::from_utf8(forms.unicode()).unwrap_or(""));
+        }
+        Self {
+            ascii_length: ascii.len(),
+            text: text.into_boxed_str(),
+        }
+    }
+
+    /// The name with each internationalized label as its A-label, in lower case.
+    #[must_use]
+    pub fn ascii(&self) -> &str {
+        &self.text[..self.ascii_length]
+    }
+
+    /// The name with each internationalized label as its U-label, in lower case: what `Display`
+    /// writes.
+    #[must_use]
+    pub fn unicode(&self) -> &str {
+        if self.text.len() == self.ascii_length {
+            &self.text
+        } else {
+            &self.text[self.ascii_length..]
+        }
+    }
+
+    /// Whether the name holds an A-label or a U-label.
+    #[must_use]
+    pub fn is_internationalized(&self) -> bool {
+        self.text.len() != self.ascii_length
+    }
+}
+
+impl fmt::Display for HostName {
+    /// The U-label form, padded as a `String` is.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(self.unicode())
+    }
+}
+
+impl FromStr for HostName {
+    type Err = HostNameError;
+
+    fn from_str(text: &str) -> Result<Self, HostNameError> {
+        Self::parse(text)
+    }
+}
+
+/// A reader of host names whose one option decides whether a name beyond ASCII is admitted.
+///
+/// | Option | Admits |
+/// |---|---|
+/// | `allow_idn` | where `false`, a name of no A-label or U-label |
+///
+/// The option is judged once the text is a host name. A parser with the option given as `true`,
+/// its default, is equal to one with none, and equal parsers answer every text alike. A name is
+/// bounded by its standards, 63 octets a label and 253 a name, and has no length option.
+///
+/// ```
+/// use ltr8_internet::{HostNameConstraint, HostNameError, HostNameParser};
+///
+/// static ASCII_ONLY: HostNameParser = match HostNameParser::builder().allow_idn(false).build() {
+///     Ok(parser) => parser,
+///     Err(_) => panic!("options that admit something"),
+/// };
+///
+/// assert!(ASCII_ONLY.is_valid("example.com"));
+/// assert!(matches!(
+///     ASCII_ONLY.parse("xn--strae-oqa.example"),
+///     Err(HostNameError::Constraint { constraint: HostNameConstraint::AllowIdn, .. }),
+/// ));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HostNameParser {
+    allow_idn: Option<bool>,
+}
+
+/// The options of a [`HostNameParser`]. A setter that is called twice keeps the second.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[must_use]
+pub struct HostNameParserBuilder {
+    allow_idn: Option<bool>,
+}
+
+impl HostNameParser {
+    /// The parser with no option set: any host name. It is what [`HostName::parse`] reads with.
+    pub const ANY: Self = Self { allow_idn: None };
+
+    /// Begins a parser whose options are set one at a time.
+    pub const fn builder() -> HostNameParserBuilder {
+        HostNameParserBuilder { allow_idn: None }
+    }
+
+    /// Reads the text to a host name.
+    ///
+    /// # Errors
+    ///
+    /// The text is no host name, or it is one that the options refuse.
+    pub fn parse<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<HostName, HostNameError> {
+        let mut forms = Forms::new();
+        self.read(text.as_ref(), &mut forms)?;
+        Ok(HostName::from_forms(&forms))
+    }
+
+    /// Whether the text is one that [`parse`](Self::parse) reads.
+    #[must_use]
+    pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
+        self.read(text.as_ref(), &mut Forms::new()).is_ok()
+    }
+
+    pub(crate) fn read(&self, t: &[u8], forms: &mut Forms) -> Result<(), HostNameError> {
+        scan(t, forms).map_err(|(reason, index)| HostNameError::Syntax { reason, index })?;
+        match self.judge(forms.internationalized) {
+            Some(constraint) => Err(HostNameError::Constraint { constraint }),
+            None => Ok(()),
+        }
+    }
+
+    fn judge(&self, internationalized: bool) -> Option<HostNameConstraint> {
+        if self.allow_idn == Some(false) && internationalized {
+            Some(HostNameConstraint::AllowIdn)
+        } else {
+            None
+        }
+    }
+
+    /// The option that a host name breaks, or none.
+    #[must_use]
+    pub fn violation(&self, name: &HostName) -> Option<HostNameConstraint> {
+        self.judge(name.is_internationalized())
+    }
+}
+
+impl HostNameParserBuilder {
+    /// Where `false`, admits only a name with no A-label and no U-label, which is a name of
+    /// ASCII labels alone. Where `true`, or not set, admits any name.
+    pub const fn allow_idn(mut self, allow: bool) -> Self {
+        self.allow_idn = Some(allow);
+        self
+    }
+
+    /// Makes the parser. An option given as its default is held as one left out.
+    ///
+    /// # Errors
+    ///
+    /// None: no options of this parser admit nothing. It is a `Result` so that a parser is made as
+    /// every other is, and an option that does can be added.
+    pub const fn build(self) -> Result<HostNameParser, BuildError> {
+        Ok(HostNameParser {
+            allow_idn: match self.allow_idn {
+                Some(false) => Some(false),
+                _ => None,
+            },
+        })
+    }
+}

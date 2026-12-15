@@ -1,0 +1,173 @@
+# ltr8-internet — network identifiers
+
+A Rust library that reads URI and IRI references, URI Templates, IP addresses and networks, EUI
+addresses, host names by IDNA2008, hosts with ports, mailboxes and Punycode, strictly.
+
+`src/address.rs`, `network.rs` and `eui.rs` read addresses and networks, `src/iri.rs` and
+`template.rs` references and templates, `host_name.rs`, `host.rs` and `host_port.rs` names, hosts
+and ports, `idna.rs` and `punycode.rs` the labels of a name, `mailbox.rs` mailboxes, `text.rs` the
+decoder of octets, and `error.rs` the shape of every refusal. `examples/search.rs` searches for
+the dearest text of each format and `examples/idna_table.rs` and `examples/sizes.rs` print tables.
+
+`README.md` is the account a consumer reads.
+
+This repository is the Rust port of the ltr8-internet project, one library in several languages,
+managed from its hub, `../ltr8-internet`
+([ltr8-io/ltr8-internet](https://github.com/ltr8-io/ltr8-internet)). The hub holds what every port
+shares:
+
+- the issues, for every port: this repository takes none and keeps no list of outstanding work;
+- `conformance/` — the suite that says the ports agree;
+- `docs/surface.md` — each question's name in each language;
+- `docs/differences.md` — the differences that are deliberate;
+- `docs/adding-a-port.md` — what a new port does.
+
+Five rules are the project's:
+
+- **No port is the reference.** The standards are. Where two ports differ is settled by reading the
+  standard, and never by what another port answers. What the hub does not answer is asked there.
+- **The value's type is the language's, where it has one.** An address is `core::net`'s. A network,
+  a name, a reference, a template and a mailbox have no type in Rust, so they are the library's.
+- **A read refuses with a typed error** that carries a stable reason and an index of bytes, or the
+  option broken. They are the contract between ports; the message is this port's own. No read
+  panics and none returns a value for a text that is wrong.
+- **A change starts from an issue at the hub**, which a commit and a pull request name as
+  `Refs ltr8-io/ltr8-internet#N` and never close. No issue is opened here.
+- **The version is the project's**, the same in every port. `Cargo.toml` holds `0.0.0` and
+  `publish = false` until the owner agrees one.
+
+## Build
+
+**This list is the CI job, in order** (`.github/workflows/ci.yml`).
+
+```bash
+./scripts/fetch-references.sh    # the hub's suite, at its pinned commit
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+cargo build --locked --target thumbv7m-none-eabi    # a target with no standard library
+./scripts/test-lowest.sh    # the tests, on the oldest dependencies that Cargo.toml admits
+./scripts/test-planted.sh   # the suite's reader fails on wrong answers planted in a copy
+cargo run --locked --release --example idna_table > idna.txt
+python3 -I scripts/check-idna-table.py idna.txt .references/hubs/ltr8-internet/conformance/tools
+cargo run --locked --release --example search -- 2.5    # the dearest text of each format
+```
+
+CI runs the job on Rust 1.85, the oldest `Cargo.toml` admits, and on the newest released. The
+toolchains come from the `rustup` on the runner, and no action but the checkout is used.
+
+The suite is pinned by its commit in `scripts/fetch-references.sh`, and moving it is a change like
+any other. **A suite that is not fetched fails the tests**, and is never skipped.
+`LTR8_HUB_INTERNET` names another checkout of the hub. `scripts/test-planted.sh` copies the suite
+with wrong answers in it and fails unless the reader fails and names each one: the hub's own
+(`ltr8cases.py plant`), one wrong answer of each member the reader compares
+(`scripts/plant-answers.py`), and a fault of layout.
+
+**The dependency.** `ltr8-unicode-identifier` is a git dependency at a commit, since it is not yet
+released. It **moves to its released version before this port is released**, and `Cargo.lock`
+moves with it. The test of the dependency allows that crate and what it brings,
+`unicode-normalization`, `tinyvec` and `tinyvec_macros`, and nothing else.
+
+**Time and memory are searched for, and no test holds a clock.** `examples/search.rs` tries shapes
+of text for each format, prints time and the peak of memory as a multiple of the text's octets, and
+asserts a bound on memory, that the shape it names is the dearest it tried (within a tolerance) and
+that cost per octet does not grow between sizes. Run it again before the README's figures change.
+`scripts/section-sums.py` sums the sections of a release `rlib` for the README's sizes.
+
+`Cargo.lock` is committed, so that a dependency's new version breaks no build here.
+
+## A change
+
+All work goes through a pull request: a branch off `main`, a pull request against `main`, and
+nothing committed to `main` directly. A pull request of code is reviewed by someone who did not
+write it. Whoever writes a change does not merge it.
+
+Before a pull request, run these and report the results:
+
+1. **The CI job, every step and in its order** (Build), on both versions of Rust. Count the tests
+   that ran, and the suite's cases.
+2. **A fix's test fails without the fix.** Undo the change in a copy, run the new test, watch it
+   fail.
+3. **Comments in every edited file say why, never what** (Conventions).
+4. **`README.md` and `CHANGELOG.md` say what the library now does**, where a caller can see it.
+5. **Each invariant below still names the test that holds it**, and each is broken once, in a copy,
+   to see that test fail.
+6. **A change to the surface** is a change to the hub's `docs/surface.md` too.
+
+A commit ends with `Refs ltr8-io/ltr8-internet#N`, then the co-author line. CI is matched to the
+head commit: `gh run list --commit "$(git rev-parse HEAD)"`.
+
+## Releasing
+
+A release waits for the owner's word, and publishing is the owner's own act. A published version is
+permanent. The steps are not written yet.
+
+## Conventions
+
+- One dependency, ltr8-unicode-identifier, and `serde_json` the only dev-dependency, at 1.0.30, the
+  oldest that is tested. `#![no_std]` with `alloc`, and no unsafe code, which `src/lib.rs` forbids
+  by a line a test requires (`the_library_forbids_unsafe_code_by_its_own_line`). `Cargo.toml` denies
+  it elsewhere, and `tests/allocations.rs` alone allows it, for an allocator that counts.
+- **A comment says why, never what.** Present tense, current contract: no dates, no "used to", no
+  "no longer".
+- A behaviour is pinned by a test that asserts results exactly: the whole answer.
+- No literal control, BOM, NEL, LS or PS character in source or tests: an escape.
+- Prose wraps at 100 columns, tables and URLs apart. `rustfmt` wraps no comment, so the length of
+  one is checked by hand.
+- Every public type has `Debug`, which `Cargo.toml`'s lint holds. Every public enum is
+  `#[non_exhaustive]`, with a `compile_fail` doctest beside a twin that compiles.
+- **Host names are judged by ltr8-unicode-identifier alone**: the library holds no table of
+  Unicode. Its General_Category, Bidi_Class, Joining_Type, Script and Virama come from there.
+
+## Invariants
+
+Each is easy to break silently; the test that holds it is named.
+
+- **Every case of the hub's suite runs and passes, but the 128 of a capability the port lacks**
+  (`lone_surrogates`, `NOT_UNICODE`, `other_family_network`). The counts are asserted by family, by
+  format, by capability and in all (`the_port_answers_every_case`). The 20 cases of an option no
+  Rust type holds run as refusals of the options. A suite not fetched fails
+  (`a_suite_that_is_not_fetched_fails`), and a wrong answer is found (`scripts/test-planted.sh`).
+- **The length is judged first, in octets of UTF-8**, a reference and a template at 8,192 and
+  65,536, a mailbox at 1,024 and 8,192, Punycode at 256 and a host name at 63 and 253
+  (`tests/limits.rs`, five tests, each at its size and one more).
+- **A read of a host name keeps one allocation, of exactly the size it keeps**, and a template, a
+  reference and a mailbox the text and nothing more; a refusal and `is_valid` allocate nothing
+  (`tests/allocations.rs`, which counts allocations and bytes exactly).
+- **A refusal holds nothing of the text**: each message and each `Debug` is compared whole
+  (`a_refusal_shows_nothing_of_the_text`, `a_refusal_says_its_reason_and_its_place`,
+  `every_reason_and_every_option_has_a_name_of_its_own`).
+- **Parsers of the same options once resolved are equal, hash alike and answer every text alike**,
+  and an option at its default is held as one left out (`tests/options.rs`). Lists of networks are
+  held as sets: sorted, the wider kept where two start together, and sibling halves joined into
+  their parent except in the `within` of a network parser, where a network is no subnet of either
+  half of itself
+  (`the_halves_of_a_network_are_the_network_where_the_option_asks_for_overlap_or_an_address`,
+  `a_network_that_another_holds_is_dropped_whichever_starts_with_it`).
+- **The rules the suite leaves to the library are each held by a text of its own**: ZWNJ before a
+  right-joining letter, Bidi rules 5 and 6, Punycode overflow, and the first-use order of the names
+  of a template past 20 (`tests/idna_rules.rs`).
+- **A length refusal says octets of UTF-8**
+  (`a_length_refusal_says_octets_of_utf8_and_names_no_place`).
+- **Every read agrees with a second reading** that knows no line of the library: the standard
+  library's address readers, bounds of networks, round trips of Punycode and of names, and random
+  octets that must never panic (`tests/second_reading.rs`).
+- **The decoder of octets reads as `core::str` does**, a bad octet being the code `0xD800 + octet`
+  (unit tests of `src/text.rs`, three, each against the standard library).
+- **The library's IDNA property of every code point agrees with the hub's derivation** but on a
+  code point assigned after the derivation's Unicode, 15.1 against the library's 18.0
+  (`scripts/check-idna-table.py`, a step of CI).
+- **No text costs more than the search finds**, and none holds memory beyond its stated bound
+  (`examples/search.rs`, a step of CI).
+- **Every public enum is `#[non_exhaustive]`**, held by a `compile_fail` doctest on each, beside a
+  twin that compiles. `BuildError`'s field is private, held the same way.
+- **Every setter, `build` and the builder of a parser that holds no list are `const`**
+  (`a_parser_of_no_list_is_a_constant`, `a_parser_of_no_list_is_made_in_a_static`).
+- **Every public type is `Send`, `Sync`, `UnwindSafe` and `RefUnwindSafe`**
+  (`the_types_are_send_sync_unwind_safe_and_debug`), every refusal is an error with no source
+  (`every_error_is_an_error`) and a read gives the library's one error and does not wrap it
+  (`a_read_gives_the_value_or_the_error_itself`).
+- **The only dependency is ltr8-unicode-identifier and what it brings**
+  (`the_library_depends_on_ltr8_unicode_identifier_and_what_it_brings_alone`), and the library
+  needs no standard library: CI builds for `thumbv7m-none-eabi`.
