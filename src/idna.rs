@@ -31,7 +31,8 @@ code_enum! {
 
 code_enum! {
     /// The condition of RFC 5893 section 2's Bidi rule that a label breaks, the first of the six in
-    /// the order the RFC gives them.
+    /// the order the RFC gives them. Its names, `BIDI_RULE_1` to `BIDI_RULE_6`, are the Java's
+    /// `Idna.Violation.Rule`, and the hub's suite names none.
     IdnaBidiRule, name, "rule" {
         /// Condition 1: the first character is not `L`, `R` or `AL`, or the label is empty.
         Rule1 = "BIDI_RULE_1" => "the first character is not left-to-right or right-to-left",
@@ -196,7 +197,8 @@ pub fn idna_character_violation<T: AsRef<[u8]> + ?Sized>(label: &T) -> Option<us
 
 /// Whether the label holds a character of Bidi_Class `R`, `AL` or `AN`, which makes the name that
 /// holds it a bidi domain name (RFC 5893 section 1.4), every label of which
-/// [`idna_bidi_violation`] then judges. An octet that is no UTF-8 character has no class.
+/// [`idna_bidi_violation`] then judges. An octet that is no UTF-8 character has the class of a
+/// paragraph separator, which is not right-to-left.
 ///
 /// ```
 /// use ltr8_internet::idna_has_right_to_left;

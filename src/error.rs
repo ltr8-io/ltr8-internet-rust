@@ -68,7 +68,7 @@ macro_rules! code_enum {
             /// Every member, in the order of the enum.
             pub const ALL: &'static [Self] = &[ $( Self::$variant, )+ ];
 
-            #[doc = concat!("The ", $what, " as the hub's suite names it.")]
+            #[doc = concat!("The ", $what, "'s stable name.")]
             #[must_use]
             pub const fn $method(self) -> &'static str {
                 match self {

@@ -19,6 +19,8 @@ fn the_contextual_rules_apply_per_occurrence() {
         ("\u{915}\u{94d}\u{200c}", true),
         ("\u{915}\u{94d}\u{200d}", true),
         ("\u{200d}", false),
+        ("\u{643}\u{200d}\u{643}", false),
+        ("\u{628}\u{64b}\u{200d}\u{627}", false),
         ("\u{915}\u{200c}", false),
         ("\u{643}\u{200c}\u{643}", true),
         ("\u{643}\u{200c}", false),
@@ -58,6 +60,8 @@ fn a_contextual_rule_judges_the_character_before_or_after_as_rfc_5892_says() {
     assert_eq!(idna_character_violation("\u{375}\u{3b1}"), None);
     assert_eq!(idna_character_violation("\u{3b1}\u{375}"), Some(2));
     assert_eq!(idna_character_violation("\u{375}"), Some(0));
+    // A.2 gives a ZWJ the virama condition alone, so the joining types do not admit it.
+    assert_eq!(idna_character_violation("\u{643}\u{200d}\u{643}"), Some(2));
     // A.3 wants an l on each side.
     assert_eq!(idna_character_violation("l\u{b7}l"), None);
 }

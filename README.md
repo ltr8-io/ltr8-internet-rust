@@ -86,7 +86,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `UriTemplate`, `UriTemplateParser`, `Value`, `Variables` | A template, its variables and `expand`; options `min_length`, `max_length`, `max_level` |
 | `decode_punycode`, `encode_punycode` | RFC 3492 |
 | `idna_property`, `IdnaProperty`, `idna_unicode_version` | A code point's IDNA2008 property, and the Unicode version it comes from |
-| `idna_character_violation`, `idna_has_right_to_left`, `idna_bidi_violation`, `IdnaBidiRule` | The first byte of a label that RFC 5892 does not permit; whether RFC 5893's Bidi rule applies to it; and the first of its six conditions that it breaks |
+| `idna_character_violation`, `idna_has_right_to_left`, `idna_bidi_violation`, `IdnaBidiRule` | The place, in bytes, of the first character of a label that RFC 5892 does not permit; whether RFC 5893's Bidi rule applies to it; and the first of its six conditions that it breaks |
 | `BuildError` | Options that make no parser |
 | the `*Error`, `*Reason`, `*Constraint` types | A refusal: `Syntax { reason, index }` or `Constraint { constraint }`, with `bound` of an Iri, a mailbox and a URI Template; of Punycode, `Limit { limit, bound, index }` |
 
