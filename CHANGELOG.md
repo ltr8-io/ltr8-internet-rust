@@ -19,6 +19,15 @@ Refs ltr8-io/ltr8-internet#61.
   bound, index }`, of the new `PunycodeLimit::TooLong`, with the bound 256 and the index 0 of a text
   read and none of a text written. `PunycodeReason::TooLong` is removed.
 
+- Added: the two questions of the hub's `docs/surface.md` about a label that were judged only inside
+  the read of a host name. `idna_character_violation(label)` answers the place, in bytes, of the
+  first character of a U-label that RFC 5892 does not permit where it stands, or `None`.
+  `idna_has_right_to_left(label)` says whether the label holds a character of class `R`, `AL` or
+  `AN`, which makes RFC 5893's rule apply to every label of its name, and
+  `idna_bidi_violation(label)` answers the first of that rule's six conditions that the label
+  breaks, an `IdnaBidiRule`, or `None`. A label is anything that gives bytes, and an octet that
+  is no UTF-8 character is one that no label holds. Refs ltr8-io/ltr8-internet#40.
+
 - Added: the first implementation, of the network identifiers of the hub's contract: IPv4 and IPv6
   addresses and CIDR networks, EUI-48 and EUI-64 addresses, host names by IDNA2008, hosts and hosts
   with ports, mailboxes, URI and IRI references, URI Templates with their expansion, and Punycode,

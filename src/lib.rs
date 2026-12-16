@@ -58,7 +58,10 @@ pub use host_port::{
     HostPort, HostPortConstraint, HostPortParser, HostPortParserBuilder, HostPortParserError,
     HostPortReason,
 };
-pub use idna::{IdnaProperty, idna_property, idna_unicode_version};
+pub use idna::{
+    IdnaBidiRule, IdnaProperty, idna_bidi_violation, idna_character_violation,
+    idna_has_right_to_left, idna_property, idna_unicode_version,
+};
 pub use iri::{
     HostKind, Iri, IriConstraint, IriParser, IriParserBuilder, IriParserError, IriReason,
 };

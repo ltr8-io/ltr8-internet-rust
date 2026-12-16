@@ -5,9 +5,11 @@ addresses, host names by IDNA2008, hosts with ports, mailboxes and Punycode, str
 
 `src/address.rs`, `network.rs` and `eui.rs` read addresses and networks, `src/iri.rs` and
 `template.rs` references and templates, `host_name.rs`, `host.rs` and `host_port.rs` names, hosts
-and ports, `idna.rs` and `punycode.rs` the labels of a name, `mailbox.rs` mailboxes, `text.rs` the
-decoder of octets, and `error.rs` the shape of every refusal. `examples/search.rs` searches for
-the dearest text of each format and `examples/idna_table.rs` and `examples/sizes.rs` print tables.
+and ports, `idna.rs` and `punycode.rs` the labels of a name (`idna.rs` makes public
+`idna_property`, `idna_unicode_version`, `idna_character_violation`, `idna_has_right_to_left` and
+`idna_bidi_violation`), `mailbox.rs` mailboxes, `text.rs` the decoder of octets, and `error.rs`
+the shape of every refusal. `examples/search.rs` searches for the dearest text of each format and
+`examples/idna_table.rs` and `examples/sizes.rs` print tables.
 
 `README.md` is the account a consumer reads.
 
@@ -152,6 +154,9 @@ Each is easy to break silently; the test that holds it is named.
 - **The rules the suite leaves to the library are each held by a text of its own**: ZWNJ before a
   right-joining letter, Bidi rules 5 and 6, Punycode overflow, and the first-use order of the names
   of a template past 20 (`tests/idna_rules.rs`).
+- **The answers about a label agree with the read of a host name**: `idna_character_violation`,
+  `idna_has_right_to_left` and `idna_bidi_violation`, over random labels, A-labels, names of two
+  labels and octets that are no UTF-8 (`tests/idna_questions.rs`).
 - **A refusal of octets that are no UTF-8 shows nothing of them**, no `U+` name, escape or
   replacement character (`a_refusal_of_ill_formed_octets_shows_nothing_of_them`).
 - **A length refusal says code points, and its message states no figure**: the figure is in the
