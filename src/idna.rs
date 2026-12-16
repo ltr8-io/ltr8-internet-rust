@@ -8,8 +8,10 @@ use ltr8_unicode_identifier::{
     general_category, is_default_ignorable, is_virama, is_whitespace, joining_type,
 };
 
+use alloc::vec::Vec;
+
 use crate::error::code_enum;
-use crate::text::to_char;
+use crate::text::{Chars, to_char};
 
 code_enum! {
     /// RFC 5892's derived property of a code point.
@@ -24,6 +26,40 @@ code_enum! {
         Disallowed = "DISALLOWED" => "not permitted in a label",
         /// Not assigned, in the version of Unicode the library has.
         Unassigned = "UNASSIGNED" => "not assigned in the version of Unicode that is used",
+    }
+}
+
+code_enum! {
+    /// The condition of RFC 5893 section 2's Bidi rule that a label breaks, the first of the six in
+    /// the order the RFC gives them.
+    IdnaBidiRule, name, "rule" {
+        /// Condition 1: the first character is not `L`, `R` or `AL`, or the label is empty.
+        Rule1 = "BIDI_RULE_1" => "the first character is not left-to-right or right-to-left",
+        /// Condition 2: a right-to-left label holds a character of a class it may not.
+        Rule2 = "BIDI_RULE_2" => "a right-to-left label holds a character of a class it may not",
+        /// Condition 3: a right-to-left label does not end in `R`, `AL`, `EN` or `AN`.
+        Rule3 = "BIDI_RULE_3" => "a right-to-left label does not end in a letter or a number",
+        /// Condition 4: a right-to-left label holds both `EN` and `AN`.
+        Rule4 = "BIDI_RULE_4" => "a right-to-left label holds both kinds of number",
+        /// Condition 5: a left-to-right label holds a character of a class it may not.
+        Rule5 = "BIDI_RULE_5" => "a left-to-right label holds a character of a class it may not",
+        /// Condition 6: a left-to-right label does not end in `L` or `EN`.
+        Rule6 = "BIDI_RULE_6" => "a left-to-right label does not end in a letter or a number",
+    }
+}
+
+impl IdnaBidiRule {
+    /// The number of the condition in RFC 5893 section 2, 1 to 6.
+    #[must_use]
+    pub const fn number(self) -> u8 {
+        match self {
+            Self::Rule1 => 1,
+            Self::Rule2 => 2,
+            Self::Rule3 => 3,
+            Self::Rule4 => 4,
+            Self::Rule5 => 5,
+            Self::Rule6 => 6,
+        }
     }
 }
 
@@ -128,6 +164,70 @@ pub fn idna_property(c: char) -> IdnaProperty {
 #[must_use]
 pub fn idna_unicode_version() -> &'static str {
     Unicode::latest().version().text()
+}
+
+/// The characters of a label, and the byte each starts at.
+fn label_of(label: &[u8]) -> (Vec<u32>, Vec<usize>) {
+    Chars::new(label).map(|(at, c)| (c, at)).unzip()
+}
+
+/// The place, in bytes, of the first character of a label that RFC 5892 does not permit where it
+/// stands, or `None`: one that is `DISALLOWED` or unassigned, or `CONTEXTJ` or `CONTEXTO` where
+/// its rule (Appendix A) fails. An octet that is no UTF-8 character is one that no label holds.
+///
+/// A label is a U-label, in NFC. It judges the characters alone, as a host name's read does after
+/// it has judged the hyphens, the leading mark and the form of the label. An A-label is judged as
+/// the ASCII it is. The empty label holds no character and passes.
+///
+/// ```
+/// use ltr8_internet::idna_character_violation;
+///
+/// assert_eq!(idna_character_violation("abc"), None);
+/// assert_eq!(idna_character_violation("A"), Some(0));
+/// assert_eq!(idna_character_violation("l\u{b7}l"), None);
+/// assert_eq!(idna_character_violation("a\u{b7}l"), Some(1));
+/// assert_eq!(idna_character_violation(&[b'a', 0xFF]), Some(1));
+/// ```
+#[must_use]
+pub fn idna_character_violation<T: AsRef<[u8]> + ?Sized>(label: &T) -> Option<usize> {
+    let (label, places) = label_of(label.as_ref());
+    character_violation(&label).map(|at| places[at])
+}
+
+/// Whether the label holds a character of Bidi_Class `R`, `AL` or `AN`, which makes the name that
+/// holds it a bidi domain name (RFC 5893 section 1.4), every label of which
+/// [`idna_bidi_violation`] then judges. An octet that is no UTF-8 character has no class.
+///
+/// ```
+/// use ltr8_internet::idna_has_right_to_left;
+///
+/// assert!(idna_has_right_to_left("\u{5d0}"));
+/// assert!(idna_has_right_to_left("\u{661}"));
+/// assert!(!idna_has_right_to_left("abc"));
+/// ```
+#[must_use]
+pub fn idna_has_right_to_left<T: AsRef<[u8]> + ?Sized>(label: &T) -> bool {
+    Chars::new(label.as_ref()).any(|(_, c)| is_right_to_left(c))
+}
+
+/// The first of the six conditions of RFC 5893 section 2 that the label breaks, or `None`. The
+/// empty label breaks the first. It judges the label whether or not the rule applies to it:
+/// [`idna_has_right_to_left`] says whether it does, and the rule applies to every label of such a
+/// name, its ASCII labels included. An octet that is no UTF-8 character has the class of a
+/// paragraph separator, which no condition admits.
+///
+/// ```
+/// use ltr8_internet::{IdnaBidiRule, idna_bidi_violation};
+///
+/// assert_eq!(idna_bidi_violation("abc"), None);
+/// assert_eq!(idna_bidi_violation("1abc"), Some(IdnaBidiRule::Rule1));
+/// assert_eq!(idna_bidi_violation("\u{5d0}a"), Some(IdnaBidiRule::Rule2));
+/// assert_eq!(idna_bidi_violation("a-").map(IdnaBidiRule::number), Some(6));
+/// ```
+#[must_use]
+pub fn idna_bidi_violation<T: AsRef<[u8]> + ?Sized>(label: &T) -> Option<IdnaBidiRule> {
+    let (label, _) = label_of(label.as_ref());
+    bidi_violation(&label)
 }
 
 fn is_mark(c: u32) -> bool {
@@ -255,30 +355,40 @@ fn is_nfc(label: &[u32]) -> bool {
 }
 
 fn class(c: u32) -> BidiClass {
-    to_char(c).map_or(BidiClass::LeftToRight, bidi_class)
+    to_char(c).map_or(BidiClass::ParagraphSeparator, bidi_class)
+}
+
+fn is_right_to_left(c: u32) -> bool {
+    matches!(
+        class(c),
+        BidiClass::RightToLeft | BidiClass::ArabicLetter | BidiClass::ArabicNumber
+    )
 }
 
 /// Whether the label holds a character that is `R`, `AL` or `AN`, which makes RFC 5893's rule
 /// apply to every label of its name.
 pub(crate) fn has_right_to_left(label: &[u32]) -> bool {
-    label.iter().any(|&c| {
-        matches!(
-            class(c),
-            BidiClass::RightToLeft | BidiClass::ArabicLetter | BidiClass::ArabicNumber
-        )
-    })
+    label.iter().any(|&c| is_right_to_left(c))
 }
 
 /// Whether the label breaks one of RFC 5893 section 2's six conditions.
 pub(crate) fn breaks_bidi_rule(label: &[u32]) -> bool {
+    bidi_violation(label).is_some()
+}
+
+/// The first of RFC 5893 section 2's six conditions that the label breaks.
+pub(crate) fn bidi_violation(label: &[u32]) -> Option<IdnaBidiRule> {
     use BidiClass::{
         ArabicLetter, ArabicNumber, BoundaryNeutral, CommonSeparator, EuropeanNumber,
         EuropeanSeparator, EuropeanTerminator, LeftToRight, NonspacingMark, OtherNeutral,
         RightToLeft,
     };
-    let first = class(label[0]);
+    let Some(&first) = label.first() else {
+        return Some(IdnaBidiRule::Rule1);
+    };
+    let first = class(first);
     if !matches!(first, LeftToRight | RightToLeft | ArabicLetter) {
-        return true;
+        return Some(IdnaBidiRule::Rule1);
     }
     let mut end = label.len();
     while end > 0 && class(label[end - 1]) == NonspacingMark {
@@ -301,7 +411,7 @@ pub(crate) fn breaks_bidi_rule(label: &[u32]) -> bool {
             )
         };
         if label.iter().any(|&c| !allowed(class(c))) {
-            return true;
+            return Some(IdnaBidiRule::Rule2);
         }
         if end == 0
             || !matches!(
@@ -309,10 +419,10 @@ pub(crate) fn breaks_bidi_rule(label: &[u32]) -> bool {
                 RightToLeft | ArabicLetter | EuropeanNumber | ArabicNumber
             )
         {
-            return true;
+            return Some(IdnaBidiRule::Rule3);
         }
         let has = |wanted| label.iter().any(|&c| class(c) == wanted);
-        return has(EuropeanNumber) && has(ArabicNumber);
+        return (has(EuropeanNumber) && has(ArabicNumber)).then_some(IdnaBidiRule::Rule4);
     }
     let allowed = |c| {
         matches!(
@@ -327,7 +437,9 @@ pub(crate) fn breaks_bidi_rule(label: &[u32]) -> bool {
                 | NonspacingMark
         )
     };
-    label.iter().any(|&c| !allowed(class(c)))
-        || end == 0
-        || !matches!(class(label[end - 1]), LeftToRight | EuropeanNumber)
+    if label.iter().any(|&c| !allowed(class(c))) {
+        return Some(IdnaBidiRule::Rule5);
+    }
+    (end == 0 || !matches!(class(label[end - 1]), LeftToRight | EuropeanNumber))
+        .then_some(IdnaBidiRule::Rule6)
 }
