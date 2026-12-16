@@ -8,6 +8,7 @@ rust-version = "1.85"
 description = "Network identifiers for Rust: URIs and IRIs, IP addresses, CIDR networks, EUIs, host names and mailboxes"
 license = "Apache-2.0"
 authors = ["David Ryan <oobles@users.noreply.github.com>"]
+homepage = "https://ltr8.io/internet/rust/"
 repository = "https://github.com/ltr8-io/ltr8-internet-rust"
 readme = "README.md"
 keywords = ["uri", "iri", "ip-address", "hostname", "idna"]
