@@ -13,14 +13,16 @@ defines it, strictly, and refuses a text with a reason and a place:
 - mailboxes: RFC 5321, RFC 5322 and RFC 6531;
 - Punycode, which it reads and writes.
 
-It uses `core::net` for an address, needs no standard library, uses no `unsafe`, and has one
-dependency, which is of the ltr8 family. It is the Rust port of the ltr8-internet project, one
-library in several languages, whose hub is
-[ltr8-io/ltr8-internet](https://github.com/ltr8-io/ltr8-internet). The documentation of the ltr8
-libraries is published at https://ltr8.io.
+It uses `core::net` for an address, needs no standard library, uses no `unsafe`, and has two
+dependencies, both of the ltr8 family: ltr8-unicode-units and ltr8-unicode-identifier. It is the
+Rust port of the ltr8-internet project, one library in several languages, whose hub is
+[ltr8-io/ltr8-internet](https://github.com/ltr8-io/ltr8-internet). This port's page is
+https://ltr8.io/internet/rust/, and the documentation of the ltr8 libraries is published at
+https://ltr8.io.
 
-Nothing is released yet, and the dependency is a commit of ltr8-unicode-identifier-rust, which
-moves to its released version before this port is released.
+Nothing is released yet. ltr8-unicode-units is its released 1.0, and ltr8-unicode-identifier a
+commit of ltr8-unicode-identifier-rust, which moves to its released version before this port is
+released.
 
 ## Use
 
@@ -139,8 +141,7 @@ text is read no further than its limit allows, which ltr8-unicode-units decides.
   1 MiB costs as much an octet as a short one (see the costs). Punycode is held to 256 code points,
   which is the library's limit and not RFC 3492's, and a longer text is refused as
   `PunycodeError::Limit { limit: PunycodeLimit::TooLong, bound: 256, index }` before the text is
-  decoded: the index is 0 of a text read, and none of a text written. It was the reason `TooLong`
-  of `PunycodeError::Syntax`.
+  decoded: the index is 0 of a text read, and none of a text written.
 - **Every family's error is its `...ParserError`**, the enum of the kinds it refuses (`Syntax`,
   `Constraint`, and for Punycode `Limit`), and `#[non_exhaustive]`: a later version may add a kind,
   so a `match` on it keeps an arm for the rest. `EuiError` and `HostError` have one kind and no
@@ -160,12 +161,12 @@ use ltr8_internet::{IriConstraint, IriParser, IriParserError};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let text = format!("http://example.com/{}", "a".repeat(10_000));
-    // The default of 8,192 octets refuses it, for its length.
+    // The default of 8,192 code points refuses it, for its length.
     assert!(matches!(
         IriParser::iri_builder().build()?.parse(&text),
         Err(IriParserError::Constraint { constraint: IriConstraint::MaxLength, .. })
     ));
-    // A parser raised to 16,384 octets reads it. The most that can be asked is 65,536.
+    // A parser raised to 16,384 code points reads it. The most that can be asked is 65,536.
     let parser = IriParser::iri_builder().max_length(16_384).build()?;
     assert!(parser.is_valid(&text));
     assert!(IriParser::iri_builder().max_length(65_537).build().is_err());

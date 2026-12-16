@@ -104,7 +104,26 @@ head commit: `gh run list --commit "$(git rev-parse HEAD)"`.
 ## Releasing
 
 A release waits for the owner's word, and publishing is the owner's own act. A published version is
-permanent. The steps are not written yet.
+permanent: crates.io makes a version public at once and holds nothing for a review, and a yank
+stops new dependents and deletes nothing. So the owner approves before it is published:
+
+1. **ltr8-unicode-identifier is released first.** crates.io refuses a crate with a git dependency,
+   so the release change names ltr8-unicode-identifier by its released version, in `Cargo.toml` and
+   `Cargo.lock`, and the test that holds the dependencies (`tests/surface.rs`) follows it.
+2. **The change that sets the version** (`release/X.Y.Z`) sets it in `Cargo.toml` and
+   `Cargo.lock`, removes `publish = false` and the comment above it, gives the changelog's section
+   its version and day, and puts the install line in the README in place of "Nothing is released
+   yet".
+3. **CI is green for its merge commit on `main`**, matched by SHA:
+   `gh run list --commit "$(git rev-parse HEAD)"`. That commit is tagged `vX.Y.Z`, on the owner's
+   word.
+4. **The owner reviews `cargo package --list`**, which names the files of the archive, and the
+   archive itself in `target/package/`, which `cargo package --locked` writes.
+5. **From the tagged merge commit, the owner runs `cargo publish --locked` by hand** with a token
+   of their own. crates.io has no pending publisher, so the first version cannot be published by a
+   workflow, and nothing but publishing takes the name.
+6. **Trusted publishing and `release.yml`**, on a pushed tag `v*`, follow for the second version,
+   as `docs/port-setup.md` of ltr8-io-standards lists under Rust, Release.
 
 ## Conventions
 
