@@ -11,8 +11,10 @@ Refs ltr8-io/ltr8-internet#61.
   `AddressParserError`, `NetworkParserError`, `HostNameParserError`, `HostPortParserError`,
   `IriParserError`, `MailboxParserError` and `UriTemplateParserError`. `EuiError` and `HostError`
   have one kind and keep their names.
-- Added: `Constraint` carries `bound: Option<usize>`, the figure a text's length was held to for
-  `min_length` and `max_length`, and `None` for every other option.
+- Added: the `Constraint` of an Iri, a mailbox and a URI Template carries `bound: Option<usize>`,
+  the figure a text's length was held to for `min_length` and `max_length`, and `None` for every
+  other option. The `Constraint` of an address, a network, a host name and a host and port, which
+  have no length option, holds the option alone.
 - Changed: Punycode's 256 code points, read and written, is a limit: `PunycodeError::Limit { limit,
   bound, index }`, of the new `PunycodeLimit::TooLong`, with the bound 256 and the index 0 of a text
   read and none of a text written. `PunycodeReason::TooLong` is removed.

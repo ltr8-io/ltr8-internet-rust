@@ -114,6 +114,7 @@ code_enum! {
 }
 
 refusal_error! {
+    option_only;
     /// A text refused as a host and port, or a host and port that a parser's options refuse.
     ///
     /// A refusal holds nothing of the text. Both variants are `#[non_exhaustive]`:
@@ -374,10 +375,7 @@ impl HostPortParser {
             .map_err(|(reason, index)| HostPortParserError::Syntax { reason, index })?;
         let named = matches!(host, Scanned::Name);
         match self.judge(named && forms.internationalized, port) {
-            Some(constraint) => Err(HostPortParserError::Constraint {
-                constraint,
-                bound: None,
-            }),
+            Some(constraint) => Err(HostPortParserError::Constraint { constraint }),
             None => Ok((host, port)),
         }
     }

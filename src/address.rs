@@ -45,6 +45,7 @@ code_enum! {
 }
 
 refusal_error! {
+    option_only;
     /// A text refused as an address, or an address that a parser's options refuse.
     ///
     /// A refusal holds nothing of the text, so it is safe to log. Both variants are
@@ -65,7 +66,9 @@ refusal_error! {
     /// fn f(error: AddressParserError) -> Option<(AddressReason, usize)> {
     ///     match error {
     ///         AddressParserError::Syntax { reason, index, .. } => Some((reason, index)),
-    ///         AddressParserError::Constraint { constraint: AddressConstraint::Within, .. } => None,
+    ///         AddressParserError::Constraint { constraint: AddressConstraint::Within, .. } => {
+    ///             None
+    ///         }
     ///         _ => None,
     ///     }
     /// }
@@ -374,7 +377,6 @@ macro_rules! address_parser {
                 match self.violation(&address) {
                     Some(constraint) => Err(AddressParserError::Constraint {
                 constraint,
-                bound: None,
             }),
                     None => Ok(address),
                 }

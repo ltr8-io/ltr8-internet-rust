@@ -759,7 +759,7 @@ const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 /// text alike: an option given at its default is held as one left out.
 ///
 /// ```
-/// use ltr8_internet::{UriTemplateConstraint, UriTemplateParserError, UriTemplateParser};
+/// use ltr8_internet::{UriTemplateConstraint, UriTemplateParser, UriTemplateParserError};
 ///
 /// static SIMPLE: UriTemplateParser = match UriTemplateParser::builder().max_level(2).build() {
 ///     Ok(parser) => parser,

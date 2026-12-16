@@ -249,7 +249,7 @@ impl FromStr for Mailbox {
 /// text alike: an option given at its default is held as one left out.
 ///
 /// ```
-/// use ltr8_internet::{MailboxConstraint, MailboxParserError, MailboxParser};
+/// use ltr8_internet::{MailboxConstraint, MailboxParser, MailboxParserError};
 ///
 /// static ANYWHERE: MailboxParser = match MailboxParser::builder()
 ///     .allow_dot_atom_domain(true)

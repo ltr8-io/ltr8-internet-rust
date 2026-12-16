@@ -26,7 +26,7 @@ moves to its released version before this port is released.
 
 ```rust
 use ltr8_internet::{
-    HostName, IriParser, Ipv4NetworkParser, Ipv4Network, UriTemplate, Value, parse_ipv6,
+    HostName, Ipv4Network, Ipv4NetworkParser, IriParser, UriTemplate, Value, parse_ipv6,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -87,7 +87,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `decode_punycode`, `encode_punycode` | RFC 3492 |
 | `idna_property`, `IdnaProperty`, `idna_unicode_version` | A code point's IDNA2008 property, and the Unicode version it comes from |
 | `BuildError` | Options that make no parser |
-| the `*Error`, `*Reason`, `*Constraint` types | A refusal: `Syntax { reason, index }` or `Constraint { constraint, bound }`; of Punycode, `Limit { limit, bound, index }` |
+| the `*Error`, `*Reason`, `*Constraint` types | A refusal: `Syntax { reason, index }` or `Constraint { constraint }`, with `bound` of an Iri, a mailbox and a URI Template; of Punycode, `Limit { limit, bound, index }` |
 
 A text is anything that gives its bytes (`T: AsRef<[u8]> + ?Sized`), and an index counts bytes. The
 text may be no UTF-8: an octet that is none is refused where it stands, as any other character
@@ -141,8 +141,9 @@ text is read no further than its limit allows, which ltr8-unicode-units decides.
   decoded: the index is 0 of a text read, and none of a text written. It was the reason `TooLong`
   of `PunycodeError::Syntax`.
 - **Every family's error is its `...ParserError`**, the enum of the kinds it refuses (`Syntax`,
-  `Constraint`, and for Punycode `Limit`), and `#[non_exhaustive]`: a later version may add a kind, so
-  a `match` on it keeps an arm for the rest. `EuiError` and `HostError` have one kind and no base.
+  `Constraint`, and for Punycode `Limit`), and `#[non_exhaustive]`: a later version may add a kind,
+  so a `match` on it keeps an arm for the rest. `EuiError` and `HostError` have one kind and no
+  base.
 - **A host and port** is bounded by its host, as a host name is. A port's digits are not bounded,
   and leading zeros are read as the number: `a:00000001` is port 1, and so is the same with a
   million zeros.
@@ -154,7 +155,7 @@ text is read no further than its limit allows, which ltr8-unicode-units decides.
 To raise a default:
 
 ```rust
-use ltr8_internet::{IriConstraint, IriParserError, IriParser};
+use ltr8_internet::{IriConstraint, IriParser, IriParserError};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let text = format!("http://example.com/{}", "a".repeat(10_000));

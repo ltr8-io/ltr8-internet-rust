@@ -526,7 +526,7 @@ const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 /// folded to lower case, in order and without repeats.
 ///
 /// ```
-/// use ltr8_internet::{IriConstraint, IriParserError, IriParser};
+/// use ltr8_internet::{IriConstraint, IriParser, IriParserError};
 ///
 /// let web = IriParser::uri_builder().schemes(&["http", "HTTPS"]).max_length(65536).build()?;
 ///

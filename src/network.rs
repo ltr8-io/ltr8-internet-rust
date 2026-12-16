@@ -46,6 +46,7 @@ code_enum! {
 }
 
 refusal_error! {
+    option_only;
     /// A text refused as a network, or a network that a parser's rule and options refuse.
     ///
     /// A refusal holds nothing of the text. Both variants are `#[non_exhaustive]`:
@@ -430,7 +431,6 @@ macro_rules! family {
                 match self.violation(&network) {
                     Some(constraint) => Err(NetworkParserError::Constraint {
                 constraint,
-                bound: None,
             }),
                     None => Ok(network),
                 }

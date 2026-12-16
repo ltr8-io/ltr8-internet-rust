@@ -538,6 +538,6 @@ fn a_refusal_of_a_length_carries_its_bound() {
     ));
     assert_eq!(
         long.to_string(),
-        "more than 256 octets of Punycode, at byte 0"
+        "more than 256 code points of Punycode, at byte 0"
     );
 }

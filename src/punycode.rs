@@ -1,6 +1,6 @@
 //! Punycode, RFC 3492, with IDNA's parameters (section 5): the text an A-label carries after its
 //! `xn--`. The integers are held to 2^31 - 1, the library's own choice of section 6.4's maxint, and
-//! the text to 256 octets, read and written, where RFC 3492 sets none.
+//! the text to 256 code points, read and written, where RFC 3492 sets none.
 
 use alloc::string::String;
 use core::error::Error;
@@ -33,13 +33,13 @@ code_enum! {
 code_enum! {
     /// The limit that Punycode, read or written, passes: a bound that no option moves.
     PunycodeLimit, code, "limit" {
-        /// More than 256 octets: of Punycode read, which the index 0 names, or of Punycode that
-        /// the text would be written as, which has no index. The bound is 256.
-        TooLong = "TOO_LONG" => "more than 256 octets of Punycode",
+        /// More than 256 code points: of Punycode read, which the index 0 names, or of Punycode
+        /// that the text would be written as, which has no index. The bound is 256.
+        TooLong = "TOO_LONG" => "more than 256 code points of Punycode",
     }
 }
 
-/// A text refused as Punycode, or that has none within 256 octets.
+/// A text refused as Punycode, or that has none within 256 code points.
 ///
 /// Both variants are `#[non_exhaustive]`, and a program cannot make one:
 ///
@@ -83,7 +83,7 @@ pub enum PunycodeError {
         /// Where, in bytes from the start of what was read.
         index: Option<usize>,
     },
-    /// The text, read, or the Punycode it would be written as, passes 256 octets.
+    /// The text, read, or the Punycode it would be written as, passes 256 code points.
     #[non_exhaustive]
     Limit {
         /// Which limit.

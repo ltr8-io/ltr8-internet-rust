@@ -67,6 +67,7 @@ code_enum! {
 }
 
 refusal_error! {
+    option_only;
     /// A text refused as a host name, or a name that a parser's options refuse.
     ///
     /// A refusal holds nothing of the text, so it is safe to log. Both variants are
@@ -467,7 +468,7 @@ impl FromStr for HostName {
 /// bounded by its standards, 63 octets a label and 253 a name, and has no length option.
 ///
 /// ```
-/// use ltr8_internet::{HostNameConstraint, HostNameParserError, HostNameParser};
+/// use ltr8_internet::{HostNameConstraint, HostNameParser, HostNameParserError};
 ///
 /// static ASCII_ONLY: HostNameParser = match HostNameParser::builder().allow_idn(false).build() {
 ///     Ok(parser) => parser,
@@ -524,10 +525,7 @@ impl HostNameParser {
     pub(crate) fn read(&self, t: &[u8], forms: &mut Forms) -> Result<(), HostNameParserError> {
         scan(t, forms).map_err(|(reason, index)| HostNameParserError::Syntax { reason, index })?;
         match self.judge(forms.internationalized) {
-            Some(constraint) => Err(HostNameParserError::Constraint {
-                constraint,
-                bound: None,
-            }),
+            Some(constraint) => Err(HostNameParserError::Constraint { constraint }),
             None => Ok(()),
         }
     }
