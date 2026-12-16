@@ -33,8 +33,8 @@ Five rules are the project's:
   panics and none returns a value for a text that is wrong.
 - **A change starts from an issue at the hub**, which a commit and a pull request name as
   `Refs ltr8-io/ltr8-internet#N` and never close. No issue is opened here.
-- **The version is the project's**, the same in every port. `Cargo.toml` holds `0.0.0` and
-  `publish = false` until the owner agrees one.
+- **The ports agree on `MAJOR.MINOR`, and the patch is this port's own.** `Cargo.toml` holds `0.0.0`
+  and `publish = false` until the owner agrees one.
 
 ## Build
 
