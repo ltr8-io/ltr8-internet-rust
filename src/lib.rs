@@ -41,8 +41,9 @@ mod template;
 mod text;
 
 pub use address::{
-    AddressConstraint, AddressError, AddressReason, Ipv4AddressParser, Ipv4AddressParserBuilder,
-    Ipv6AddressParser, Ipv6AddressParserBuilder, is_ipv4, is_ipv6, parse_ipv4, parse_ipv6,
+    AddressConstraint, AddressParserError, AddressReason, Ipv4AddressParser,
+    Ipv4AddressParserBuilder, Ipv6AddressParser, Ipv6AddressParserBuilder, is_ipv4, is_ipv6,
+    parse_ipv4, parse_ipv6,
 };
 pub use error::BuildError;
 pub use eui::{
@@ -50,26 +51,32 @@ pub use eui::{
 };
 pub use host::{Host, HostError, HostReason};
 pub use host_name::{
-    HostName, HostNameConstraint, HostNameError, HostNameParser, HostNameParserBuilder,
+    HostName, HostNameConstraint, HostNameParser, HostNameParserBuilder, HostNameParserError,
     HostNameReason,
 };
 pub use host_port::{
-    HostPort, HostPortConstraint, HostPortError, HostPortParser, HostPortParserBuilder,
+    HostPort, HostPortConstraint, HostPortParser, HostPortParserBuilder, HostPortParserError,
     HostPortReason,
 };
 pub use idna::{IdnaProperty, idna_property, idna_unicode_version};
-pub use iri::{HostKind, Iri, IriConstraint, IriError, IriParser, IriParserBuilder, IriReason};
+pub use iri::{
+    HostKind, Iri, IriConstraint, IriParser, IriParserBuilder, IriParserError, IriReason,
+};
 pub use mailbox::{
-    Mailbox, MailboxConstraint, MailboxError, MailboxParser, MailboxParserBuilder, MailboxReason,
+    Mailbox, MailboxConstraint, MailboxParser, MailboxParserBuilder, MailboxParserError,
+    MailboxReason,
 };
 pub use network::{
     Ipv4Network, Ipv4NetworkParser, Ipv4NetworkParserBuilder, Ipv6Network, Ipv6NetworkParser,
-    Ipv6NetworkParserBuilder, NetworkConstraint, NetworkError, NetworkReason, PrefixLengthError,
+    Ipv6NetworkParserBuilder, NetworkConstraint, NetworkParserError, NetworkReason,
+    PrefixLengthError,
 };
-pub use punycode::{PunycodeError, PunycodeReason, decode_punycode, encode_punycode};
+pub use punycode::{
+    PunycodeError, PunycodeLimit, PunycodeReason, decode_punycode, encode_punycode,
+};
 pub use template::{
-    ExpansionError, ExpansionReason, UriTemplate, UriTemplateConstraint, UriTemplateError,
-    UriTemplateParser, UriTemplateParserBuilder, UriTemplateReason, Value, Variables,
+    ExpansionError, ExpansionReason, UriTemplate, UriTemplateConstraint, UriTemplateParser,
+    UriTemplateParserBuilder, UriTemplateParserError, UriTemplateReason, Value, Variables,
 };
 
 /// Runs the examples of the README as tests.

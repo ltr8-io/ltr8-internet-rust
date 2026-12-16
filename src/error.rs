@@ -93,8 +93,12 @@ macro_rules! code_enum {
 
 /// An error that is a refusal of a text or of a value by the options: its two variants, whose
 /// fields are `#[non_exhaustive]` so that a member can be added, and which a program cannot make.
+///
+/// An error of a text's length carries the figure in `bound`. One that has no length option names
+/// itself `option_only;` first, and holds the option alone.
 macro_rules! refusal_error {
     (
+        @make [$($extra:tt)*]
         $(#[$meta:meta])*
         $name:ident, $reason:ident, $constraint:ident, $index:ty, $syntax:literal, $constraint_text:literal
     ) => {
@@ -116,6 +120,7 @@ macro_rules! refusal_error {
             Constraint {
                 /// The option that is broken.
                 constraint: $constraint,
+                $($extra)*
             },
         }
 
@@ -126,10 +131,9 @@ macro_rules! refusal_error {
                         write!(f, "{reason}")?;
                         $crate::error::at(f, *index)
                     }
-                    Self::Constraint { constraint } => {
+                    Self::Constraint { constraint, .. } => {
                         // A length is said in code points, which is what the options count. The
-                        // limit is not in the message: the variant holds the option alone, and a
-                        // field for it would be public.
+                        // figure is not in the message: `bound` holds it, as data.
                         match constraint.name() {
                             "min_length" => f.write_str(
                                 "fewer code points than the min_length option admits",
@@ -145,6 +149,26 @@ macro_rules! refusal_error {
         }
 
         impl Error for $name {}
+    };
+    (
+        option_only;
+        $($rest:tt)*
+    ) => {
+        $crate::error::refusal_error! { @make [] $($rest)* }
+    };
+    (
+        $($rest:tt)*
+    ) => {
+        $crate::error::refusal_error! {
+            @make
+            [
+                /// The figure the text's length was held to, in code points, for `min_length` and
+                /// `max_length`; `None` for every other option. It is the option's figure, and
+                /// nothing of the text.
+                bound: Option<usize>,
+            ]
+            $($rest)*
+        }
     };
 }
 

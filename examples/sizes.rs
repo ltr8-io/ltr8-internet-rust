@@ -18,6 +18,6 @@ fn main() {
     println!("UriTemplateParser {}", size_of::<UriTemplateParser>());
     println!("Ipv4AddressParser {}", size_of::<Ipv4AddressParser>());
     println!("Ipv6NetworkParser {}", size_of::<Ipv6NetworkParser>());
-    println!("HostNameError {}", size_of::<HostNameError>());
-    println!("IriError {}", size_of::<IriError>());
+    println!("HostNameParserError {}", size_of::<HostNameParserError>());
+    println!("IriParserError {}", size_of::<IriParserError>());
 }

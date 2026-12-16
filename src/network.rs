@@ -46,30 +46,31 @@ code_enum! {
 }
 
 refusal_error! {
+    option_only;
     /// A text refused as a network, or a network that a parser's rule and options refuse.
     ///
     /// A refusal holds nothing of the text. Both variants are `#[non_exhaustive]`:
     ///
     /// ```compile_fail,E0639
-    /// use ltr8_internet::{NetworkError, NetworkReason};
-    /// let _ = NetworkError::Syntax { reason: NetworkReason::Slash, index: 0 };
+    /// use ltr8_internet::{NetworkParserError, NetworkReason};
+    /// let _ = NetworkParserError::Syntax { reason: NetworkReason::Slash, index: 0 };
     /// ```
     ///
     /// ```compile_fail,E0639
-    /// use ltr8_internet::{NetworkConstraint, NetworkError};
-    /// let _ = NetworkError::Constraint { constraint: NetworkConstraint::Within };
+    /// use ltr8_internet::{NetworkConstraint, NetworkParserError};
+    /// let _ = NetworkParserError::Constraint { constraint: NetworkConstraint::Within };
     /// ```
     ///
     /// ```
-    /// use ltr8_internet::{NetworkError, NetworkReason};
-    /// fn f(error: NetworkError) -> Option<(NetworkReason, usize)> {
+    /// use ltr8_internet::{NetworkParserError, NetworkReason};
+    /// fn f(error: NetworkParserError) -> Option<(NetworkReason, usize)> {
     ///     match error {
-    ///         NetworkError::Syntax { reason, index, .. } => Some((reason, index)),
+    ///         NetworkParserError::Syntax { reason, index, .. } => Some((reason, index)),
     ///         _ => None,
     ///     }
     /// }
     /// ```
-    NetworkError, NetworkReason, NetworkConstraint, usize,
+    NetworkParserError, NetworkReason, NetworkConstraint, usize,
     "The text is no network.",
     "The text is a network that the parser's rule or options refuse."
 }
@@ -191,8 +192,8 @@ fn scan_network<A>(
     Ok((address, length as u8))
 }
 
-fn syntax((reason, index): Fault) -> NetworkError {
-    NetworkError::Syntax { reason, index }
+fn syntax((reason, index): Fault) -> NetworkParserError {
+    NetworkParserError::Syntax { reason, index }
 }
 
 macro_rules! family {
@@ -274,7 +275,7 @@ macro_rules! family {
             /// # Errors
             ///
             /// The text is no network, with the [`NetworkReason`] and its index.
-            pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, NetworkError> {
+            pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, NetworkParserError> {
                 let (address, length) = scan_network(text.as_ref(), $width, $scan).map_err(syntax)?;
                 Ok(Self { address, length })
             }
@@ -360,9 +361,9 @@ macro_rules! family {
         }
 
         impl FromStr for $network {
-            type Err = NetworkError;
+            type Err = NetworkParserError;
 
-            fn from_str(text: &str) -> Result<Self, NetworkError> {
+            fn from_str(text: &str) -> Result<Self, NetworkParserError> {
                 Self::parse(text)
             }
         }
@@ -425,10 +426,12 @@ macro_rules! family {
             /// # Errors
             ///
             /// The text is no network, or it is one that the rule or the options refuse.
-            pub fn parse<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<$network, NetworkError> {
+            pub fn parse<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<$network, NetworkParserError> {
                 let network = $network::parse(text)?;
                 match self.violation(&network) {
-                    Some(constraint) => Err(NetworkError::Constraint { constraint }),
+                    Some(constraint) => Err(NetworkParserError::Constraint {
+                constraint,
+            }),
                     None => Ok(network),
                 }
             }
@@ -535,7 +538,7 @@ family!(
         let mut octets = [0u8; 4];
         scan_ipv4(t, 0, to, 0, &mut octets).map(|()| Ipv4Addr::from(octets))
     },
-    "```\nuse ltr8_internet::Ipv4Network;\n\nlet network = Ipv4Network::parse(\"10.0.0.1/8\")?;\nassert_eq!(network.to_string(), \"10.0.0.1/8\");\nassert!(!network.host_bits_are_zero());\n# Ok::<(), ltr8_internet::NetworkError>(())\n```"
+    "```\nuse ltr8_internet::Ipv4Network;\n\nlet network = Ipv4Network::parse(\"10.0.0.1/8\")?;\nassert_eq!(network.to_string(), \"10.0.0.1/8\");\nassert!(!network.host_bits_are_zero());\n# Ok::<(), ltr8_internet::NetworkParserError>(())\n```"
 );
 family!(
     Ipv6Network,
@@ -546,5 +549,5 @@ family!(
     128,
     "IPv6",
     |t: &[u8], to: usize| scan_ipv6(t, 0, to).map(Ipv6Addr::from),
-    "```\nuse ltr8_internet::Ipv6Network;\n\nlet network = Ipv6Network::parse(\"2001:DB8::/32\")?;\nassert_eq!(network.to_string(), \"2001:db8::/32\");\n# Ok::<(), ltr8_internet::NetworkError>(())\n```"
+    "```\nuse ltr8_internet::Ipv6Network;\n\nlet network = Ipv6Network::parse(\"2001:DB8::/32\")?;\nassert_eq!(network.to_string(), \"2001:db8::/32\");\n# Ok::<(), ltr8_internet::NetworkParserError>(())\n```"
 );

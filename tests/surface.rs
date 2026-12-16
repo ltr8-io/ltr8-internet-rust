@@ -8,17 +8,17 @@ use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::str::FromStr;
 
 use ltr8_internet::{
-    AddressConstraint, AddressError, AddressReason, BuildError, EuiError, EuiReason,
+    AddressConstraint, AddressParserError, AddressReason, BuildError, EuiError, EuiReason,
     ExpansionError, ExpansionReason, Host, HostError, HostKind, HostName, HostNameConstraint,
-    HostNameError, HostNameParser, HostNameParserBuilder, HostNameReason, HostPort,
-    HostPortConstraint, HostPortError, HostPortParser, HostPortParserBuilder, HostPortReason,
+    HostNameParser, HostNameParserBuilder, HostNameParserError, HostNameReason, HostPort,
+    HostPortConstraint, HostPortParser, HostPortParserBuilder, HostPortParserError, HostPortReason,
     HostReason, IdnaProperty, Ipv4AddressParser, Ipv4AddressParserBuilder, Ipv4Network,
     Ipv4NetworkParser, Ipv4NetworkParserBuilder, Ipv6AddressParser, Ipv6AddressParserBuilder,
-    Ipv6Network, Ipv6NetworkParser, Ipv6NetworkParserBuilder, Iri, IriConstraint, IriError,
-    IriParser, IriParserBuilder, IriReason, Mailbox, MailboxConstraint, MailboxError,
-    MailboxParser, MailboxParserBuilder, MailboxReason, NetworkConstraint, NetworkError,
+    Ipv6Network, Ipv6NetworkParser, Ipv6NetworkParserBuilder, Iri, IriConstraint, IriParser,
+    IriParserBuilder, IriParserError, IriReason, Mailbox, MailboxConstraint, MailboxParser,
+    MailboxParserBuilder, MailboxParserError, MailboxReason, NetworkConstraint, NetworkParserError,
     NetworkReason, PrefixLengthError, PunycodeError, PunycodeReason, UriTemplate,
-    UriTemplateConstraint, UriTemplateError, UriTemplateParser, UriTemplateParserBuilder,
+    UriTemplateConstraint, UriTemplateParser, UriTemplateParserBuilder, UriTemplateParserError,
     UriTemplateReason, Value, Variables,
 };
 
@@ -64,29 +64,29 @@ fn copy_eq_hash<T: Copy + Eq + Hash>() {}
 
 #[test]
 fn every_refusal_and_reason_is_copy_eq_and_hash() {
-    copy_eq_hash::<AddressError>();
+    copy_eq_hash::<AddressParserError>();
     copy_eq_hash::<AddressReason>();
     copy_eq_hash::<AddressConstraint>();
-    copy_eq_hash::<NetworkError>();
+    copy_eq_hash::<NetworkParserError>();
     copy_eq_hash::<NetworkReason>();
     copy_eq_hash::<NetworkConstraint>();
     copy_eq_hash::<EuiError>();
     copy_eq_hash::<EuiReason>();
-    copy_eq_hash::<HostNameError>();
+    copy_eq_hash::<HostNameParserError>();
     copy_eq_hash::<HostNameReason>();
     copy_eq_hash::<HostNameConstraint>();
     copy_eq_hash::<HostError>();
     copy_eq_hash::<HostReason>();
-    copy_eq_hash::<HostPortError>();
+    copy_eq_hash::<HostPortParserError>();
     copy_eq_hash::<HostPortReason>();
     copy_eq_hash::<HostPortConstraint>();
-    copy_eq_hash::<MailboxError>();
+    copy_eq_hash::<MailboxParserError>();
     copy_eq_hash::<MailboxReason>();
     copy_eq_hash::<MailboxConstraint>();
-    copy_eq_hash::<IriError>();
+    copy_eq_hash::<IriParserError>();
     copy_eq_hash::<IriReason>();
     copy_eq_hash::<IriConstraint>();
-    copy_eq_hash::<UriTemplateError>();
+    copy_eq_hash::<UriTemplateParserError>();
     copy_eq_hash::<UriTemplateReason>();
     copy_eq_hash::<UriTemplateConstraint>();
     copy_eq_hash::<ExpansionError>();
@@ -124,15 +124,15 @@ fn error<T: Error + Display + Debug + Send + Sync + 'static>() {}
 
 #[test]
 fn every_error_is_an_error() {
-    error::<AddressError>();
-    error::<NetworkError>();
+    error::<AddressParserError>();
+    error::<NetworkParserError>();
     error::<EuiError>();
-    error::<HostNameError>();
+    error::<HostNameParserError>();
     error::<HostError>();
-    error::<HostPortError>();
-    error::<MailboxError>();
-    error::<IriError>();
-    error::<UriTemplateError>();
+    error::<HostPortParserError>();
+    error::<MailboxParserError>();
+    error::<IriParserError>();
+    error::<UriTemplateParserError>();
     error::<ExpansionError>();
     error::<PunycodeError>();
     error::<BuildError>();
@@ -158,20 +158,20 @@ fn a_value_is_a_value_that_is_written_and_read() {
 /// `str`, from octets and from an owned text, and a question of whether gives a `bool`.
 #[test]
 fn a_read_gives_the_value_or_the_error_itself() {
-    let _: Result<HostName, HostNameError> = HostName::parse("a");
-    let _: Result<HostName, HostNameError> = HostName::parse(b"a");
-    let _: Result<HostName, HostNameError> = HostName::parse(&String::from("a"));
-    let _: Result<HostName, HostNameError> = HostName::parse(&vec![b'a']);
-    let _: Result<HostName, HostNameError> = "a".parse::<HostName>();
+    let _: Result<HostName, HostNameParserError> = HostName::parse("a");
+    let _: Result<HostName, HostNameParserError> = HostName::parse(b"a");
+    let _: Result<HostName, HostNameParserError> = HostName::parse(&String::from("a"));
+    let _: Result<HostName, HostNameParserError> = HostName::parse(&vec![b'a']);
+    let _: Result<HostName, HostNameParserError> = "a".parse::<HostName>();
     let _: Result<Host, HostError> = Host::parse("a");
-    let _: Result<HostPort, HostPortError> = HostPort::parse("a:1");
-    let _: Result<Mailbox, MailboxError> = Mailbox::parse("a@b");
-    let _: Result<Iri, IriError> = Iri::parse_uri("a");
-    let _: Result<Iri, IriError> = Iri::parse_iri("a");
-    let _: Result<UriTemplate, UriTemplateError> = UriTemplate::parse("a");
-    let _: Result<std::net::Ipv4Addr, AddressError> = ltr8_internet::parse_ipv4("1.2.3.4");
-    let _: Result<std::net::Ipv6Addr, AddressError> = ltr8_internet::parse_ipv6("::");
-    let _: Result<Ipv4Network, NetworkError> = Ipv4Network::parse("1.2.3.4/32");
+    let _: Result<HostPort, HostPortParserError> = HostPort::parse("a:1");
+    let _: Result<Mailbox, MailboxParserError> = Mailbox::parse("a@b");
+    let _: Result<Iri, IriParserError> = Iri::parse_uri("a");
+    let _: Result<Iri, IriParserError> = Iri::parse_iri("a");
+    let _: Result<UriTemplate, UriTemplateParserError> = UriTemplate::parse("a");
+    let _: Result<std::net::Ipv4Addr, AddressParserError> = ltr8_internet::parse_ipv4("1.2.3.4");
+    let _: Result<std::net::Ipv6Addr, AddressParserError> = ltr8_internet::parse_ipv6("::");
+    let _: Result<Ipv4Network, NetworkParserError> = Ipv4Network::parse("1.2.3.4/32");
     let _: Result<[u8; 6], EuiError> = ltr8_internet::parse_eui48("00-00-00-00-00-00");
     let _: Result<[u8; 8], EuiError> = ltr8_internet::parse_eui64("00-00-00-00-00-00-00-00");
     let _: Result<String, PunycodeError> = ltr8_internet::decode_punycode("a-");

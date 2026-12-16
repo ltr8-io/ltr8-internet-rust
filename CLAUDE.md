@@ -154,9 +154,8 @@ Each is easy to break silently; the test that holds it is named.
   of a template past 20 (`tests/idna_rules.rs`).
 - **A refusal of octets that are no UTF-8 shows nothing of them**, no `U+` name, escape or
   replacement character (`a_refusal_of_ill_formed_octets_shows_nothing_of_them`).
-- **A length refusal says code points, and states no limit**: the error holds the option and no
-  number, and a field for one would be public
-  (`a_length_refusal_says_code_points_and_names_no_place`).
+- **A length refusal says code points, and its message states no figure**: the figure is in the
+  error's `bound`, as data (`a_length_refusal_says_code_points_and_names_no_place`).
 - **Every read agrees with a second reading** that knows no line of the library: the standard
   library's address readers, bounds of networks, round trips of Punycode and of names, and random
   octets that must never panic (`tests/second_reading.rs`).

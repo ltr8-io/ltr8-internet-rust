@@ -6,8 +6,9 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
 
 use ltr8_internet::{
-    Host, HostName, HostNameError, HostPort, Ipv4Network, Ipv6Network, Iri, Mailbox, UriTemplate,
-    decode_punycode, encode_punycode, parse_eui48, parse_eui64, parse_ipv4, parse_ipv6,
+    Host, HostName, HostNameParserError, HostPort, Ipv4Network, Ipv6Network, Iri, Mailbox,
+    UriTemplate, decode_punycode, encode_punycode, parse_eui48, parse_eui64, parse_ipv4,
+    parse_ipv6,
 };
 
 /// A generator of numbers, which is the same in every run.
@@ -71,7 +72,7 @@ fn addresses_are_read_as_the_host_reads_them() {
             agreed += 1;
         }
         if let Err(error) = ours {
-            let ltr8_internet::AddressError::Syntax { index, .. } = error else {
+            let ltr8_internet::AddressParserError::Syntax { index, .. } = error else {
                 panic!("{error:?}")
             };
             on_a_boundary(&text, index);
@@ -225,7 +226,7 @@ fn a_host_name_is_read_as_its_own_forms() {
                     assert_eq!(host, name);
                 }
             }
-            Err(HostNameError::Syntax { index, .. }) => {
+            Err(HostNameParserError::Syntax { index, .. }) => {
                 if let Some(index) = index {
                     on_a_boundary(&text, index);
                 }
@@ -263,13 +264,13 @@ fn no_read_panics_on_any_octets_and_each_index_is_inside_the_text() {
         let _ = parse_eui48(&text);
         let _ = parse_eui64(&text);
         // A refusal's index is in the text, and where the text is UTF-8 it is on a boundary.
-        if let Err(ltr8_internet::IriError::Syntax { index, .. }) = Iri::parse_iri(&text) {
+        if let Err(ltr8_internet::IriParserError::Syntax { index, .. }) = Iri::parse_iri(&text) {
             assert!(index <= text.len());
             if let Ok(utf8) = std::str::from_utf8(&text) {
                 on_a_boundary(utf8, index);
             }
         }
-        if let Err(ltr8_internet::UriTemplateError::Syntax { index, .. }) =
+        if let Err(ltr8_internet::UriTemplateParserError::Syntax { index, .. }) =
             UriTemplate::parse(&text)
         {
             assert!(index <= text.len());
@@ -277,7 +278,7 @@ fn no_read_panics_on_any_octets_and_each_index_is_inside_the_text() {
                 on_a_boundary(utf8, index);
             }
         }
-        if let Err(ltr8_internet::MailboxError::Syntax {
+        if let Err(ltr8_internet::MailboxParserError::Syntax {
             index: Some(index), ..
         }) = Mailbox::parse(&text)
         {

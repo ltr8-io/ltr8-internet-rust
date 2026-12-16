@@ -62,25 +62,25 @@ refusal_error! {
     /// A refusal holds nothing of the text. Both variants are `#[non_exhaustive]`:
     ///
     /// ```compile_fail,E0639
-    /// use ltr8_internet::{UriTemplateError, UriTemplateReason};
-    /// let _ = UriTemplateError::Syntax { reason: UriTemplateReason::Literal, index: 0 };
+    /// use ltr8_internet::{UriTemplateParserError, UriTemplateReason};
+    /// let _ = UriTemplateParserError::Syntax { reason: UriTemplateReason::Literal, index: 0 };
     /// ```
     ///
     /// ```compile_fail,E0639
-    /// use ltr8_internet::{UriTemplateConstraint, UriTemplateError};
-    /// let _ = UriTemplateError::Constraint { constraint: UriTemplateConstraint::MaxLevel };
+    /// use ltr8_internet::{UriTemplateConstraint, UriTemplateParserError};
+    /// let _ = UriTemplateParserError::Constraint { constraint: UriTemplateConstraint::MaxLevel };
     /// ```
     ///
     /// ```
-    /// use ltr8_internet::{UriTemplateError, UriTemplateReason};
-    /// fn f(error: UriTemplateError) -> Option<(UriTemplateReason, usize)> {
+    /// use ltr8_internet::{UriTemplateParserError, UriTemplateReason};
+    /// fn f(error: UriTemplateParserError) -> Option<(UriTemplateReason, usize)> {
     ///     match error {
-    ///         UriTemplateError::Syntax { reason, index, .. } => Some((reason, index)),
+    ///         UriTemplateParserError::Syntax { reason, index, .. } => Some((reason, index)),
     ///         _ => None,
     ///     }
     /// }
     /// ```
-    UriTemplateError, UriTemplateReason, UriTemplateConstraint, usize,
+    UriTemplateParserError, UriTemplateReason, UriTemplateConstraint, usize,
     "The text is no URI Template.",
     "The text is of a length that the options refuse, or a template that they refuse."
 }
@@ -396,7 +396,7 @@ fn first_uses(t: &[u8], mut names: Vec<u32>) -> Box<[u32]> {
 /// let template = UriTemplate::parse("/search{?q,page:2}{&q}")?;
 /// assert_eq!(template.level(), 4);
 /// assert_eq!(template.variables().collect::<Vec<_>>(), ["q", "page"]);
-/// # Ok::<(), ltr8_internet::UriTemplateError>(())
+/// # Ok::<(), ltr8_internet::UriTemplateParserError>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct UriTemplate {
@@ -417,7 +417,7 @@ impl UriTemplate {
     ///
     /// The text is no URI Template, with the [`UriTemplateReason`] and its index, or it is longer
     /// than 8,192 code points.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, UriTemplateError> {
+    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, UriTemplateParserError> {
         UriTemplateParser::ANY.parse(text)
     }
 
@@ -759,7 +759,7 @@ const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 /// text alike: an option given at its default is held as one left out.
 ///
 /// ```
-/// use ltr8_internet::{UriTemplateConstraint, UriTemplateError, UriTemplateParser};
+/// use ltr8_internet::{UriTemplateConstraint, UriTemplateParser, UriTemplateParserError};
 ///
 /// static SIMPLE: UriTemplateParser = match UriTemplateParser::builder().max_level(2).build() {
 ///     Ok(parser) => parser,
@@ -769,7 +769,7 @@ const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 /// assert!(SIMPLE.is_valid("{+path}/here"));
 /// assert!(matches!(
 ///     SIMPLE.parse("{?q}"),
-///     Err(UriTemplateError::Constraint { constraint: UriTemplateConstraint::MaxLevel, .. }),
+///     Err(UriTemplateParserError::Constraint { constraint: UriTemplateConstraint::MaxLevel, .. }),
 /// ));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -809,7 +809,7 @@ impl UriTemplateParser {
     pub fn parse<T: AsRef<[u8]> + ?Sized>(
         &self,
         text: &T,
-    ) -> Result<UriTemplate, UriTemplateError> {
+    ) -> Result<UriTemplate, UriTemplateParserError> {
         let t = text.as_ref();
         let mut counted = Names::Count(0);
         let level = self.read(t, &mut counted)?;
@@ -837,14 +837,21 @@ impl UriTemplateParser {
         self.read(text.as_ref(), &mut Names::Count(0)).is_ok()
     }
 
-    fn read(&self, t: &[u8], names: &mut Names) -> Result<u8, UriTemplateError> {
+    fn read(&self, t: &[u8], names: &mut Names) -> Result<u8, UriTemplateParserError> {
         if let Some(constraint) = self.length_violation(t) {
-            return Err(UriTemplateError::Constraint { constraint });
+            let bound = match constraint {
+                UriTemplateConstraint::MinLength => self.min_length,
+                _ => Some(self.max_length.unwrap_or(MAX_LENGTH)),
+            };
+            return Err(UriTemplateParserError::Constraint { constraint, bound });
         }
-        let level =
-            scan(t, names).map_err(|(reason, index)| UriTemplateError::Syntax { reason, index })?;
+        let level = scan(t, names)
+            .map_err(|(reason, index)| UriTemplateParserError::Syntax { reason, index })?;
         match self.level_violation(level) {
-            Some(constraint) => Err(UriTemplateError::Constraint { constraint }),
+            Some(constraint) => Err(UriTemplateParserError::Constraint {
+                constraint,
+                bound: None,
+            }),
             None => Ok(level),
         }
     }

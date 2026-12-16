@@ -61,25 +61,25 @@ refusal_error! {
     /// A refusal holds nothing of the text. Both variants are `#[non_exhaustive]`:
     ///
     /// ```compile_fail,E0639
-    /// use ltr8_internet::{MailboxError, MailboxReason};
-    /// let _ = MailboxError::Syntax { reason: MailboxReason::MissingAt, index: None };
+    /// use ltr8_internet::{MailboxParserError, MailboxReason};
+    /// let _ = MailboxParserError::Syntax { reason: MailboxReason::MissingAt, index: None };
     /// ```
     ///
     /// ```compile_fail,E0639
-    /// use ltr8_internet::{MailboxConstraint, MailboxError};
-    /// let _ = MailboxError::Constraint { constraint: MailboxConstraint::MaxLength };
+    /// use ltr8_internet::{MailboxConstraint, MailboxParserError};
+    /// let _ = MailboxParserError::Constraint { constraint: MailboxConstraint::MaxLength };
     /// ```
     ///
     /// ```
-    /// use ltr8_internet::{MailboxError, MailboxReason};
-    /// fn f(error: MailboxError) -> Option<(MailboxReason, Option<usize>)> {
+    /// use ltr8_internet::{MailboxParserError, MailboxReason};
+    /// fn f(error: MailboxParserError) -> Option<(MailboxReason, Option<usize>)> {
     ///     match error {
-    ///         MailboxError::Syntax { reason, index, .. } => Some((reason, index)),
+    ///         MailboxParserError::Syntax { reason, index, .. } => Some((reason, index)),
     ///         _ => None,
     ///     }
     /// }
     /// ```
-    MailboxError, MailboxReason, MailboxConstraint, Option<usize>,
+    MailboxParserError, MailboxReason, MailboxConstraint, Option<usize>,
     "The text is no mailbox.",
     "The text is of a length that the parser's options refuse."
 }
@@ -174,7 +174,7 @@ fn scan(t: &[u8], dot_atom: bool, internationalized: bool) -> Result<usize, Faul
 /// let mailbox = Mailbox::parse("first.last@example.com")?;
 /// assert_eq!(mailbox.local_part(), "first.last");
 /// assert_eq!(mailbox.domain(), "example.com");
-/// # Ok::<(), ltr8_internet::MailboxError>(())
+/// # Ok::<(), ltr8_internet::MailboxParserError>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Mailbox {
@@ -192,7 +192,7 @@ impl Mailbox {
     /// # Errors
     ///
     /// The text is no mailbox, with the [`MailboxReason`] and its index.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, MailboxError> {
+    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, MailboxParserError> {
         MailboxParser::ANY.parse(text)
     }
 
@@ -223,9 +223,9 @@ impl fmt::Display for Mailbox {
 }
 
 impl FromStr for Mailbox {
-    type Err = MailboxError;
+    type Err = MailboxParserError;
 
-    fn from_str(text: &str) -> Result<Self, MailboxError> {
+    fn from_str(text: &str) -> Result<Self, MailboxParserError> {
         Self::parse(text)
     }
 }
@@ -249,7 +249,7 @@ impl FromStr for Mailbox {
 /// text alike: an option given at its default is held as one left out.
 ///
 /// ```
-/// use ltr8_internet::{MailboxConstraint, MailboxError, MailboxParser};
+/// use ltr8_internet::{MailboxConstraint, MailboxParser, MailboxParserError};
 ///
 /// static ANYWHERE: MailboxParser = match MailboxParser::builder()
 ///     .allow_dot_atom_domain(true)
@@ -263,7 +263,7 @@ impl FromStr for Mailbox {
 /// assert!(ANYWHERE.is_valid("user@localhost"));
 /// assert!(matches!(
 ///     ANYWHERE.parse(&["a@", &"b".repeat(2048)].concat()),
-///     Err(MailboxError::Constraint { constraint: MailboxConstraint::MaxLength, .. }),
+///     Err(MailboxParserError::Constraint { constraint: MailboxConstraint::MaxLength, .. }),
 /// ));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -301,7 +301,7 @@ impl MailboxParser {
     /// # Errors
     ///
     /// The text is of a length that the options refuse, or no mailbox.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<Mailbox, MailboxError> {
+    pub fn parse<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<Mailbox, MailboxParserError> {
         let t = text.as_ref();
         let at = self.read(t)?;
         // A text that is read is UTF-8: an octet of no character is refused as a character.
@@ -315,16 +315,20 @@ impl MailboxParser {
         self.read(text.as_ref()).is_ok()
     }
 
-    fn read(&self, t: &[u8]) -> Result<usize, MailboxError> {
+    fn read(&self, t: &[u8]) -> Result<usize, MailboxParserError> {
         if let Some(constraint) = self.length_violation(t) {
-            return Err(MailboxError::Constraint { constraint });
+            let bound = match constraint {
+                MailboxConstraint::MinLength => self.min_length,
+                _ => Some(self.max_length.unwrap_or(MAX_LENGTH)),
+            };
+            return Err(MailboxParserError::Constraint { constraint, bound });
         }
         scan(
             t,
             self.allow_dot_atom_domain == Some(true),
             self.allow_internationalized == Some(true),
         )
-        .map_err(|(reason, index)| MailboxError::Syntax { reason, index })
+        .map_err(|(reason, index)| MailboxParserError::Syntax { reason, index })
     }
 
     /// The option that a length breaks, `min_length` first, in code points. A text of `n` octets is

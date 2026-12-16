@@ -76,25 +76,25 @@ refusal_error! {
     /// a malformed one by the variant. Both variants are `#[non_exhaustive]`:
     ///
     /// ```compile_fail,E0639
-    /// use ltr8_internet::{IriError, IriReason};
-    /// let _ = IriError::Syntax { reason: IriReason::Port, index: 0 };
+    /// use ltr8_internet::{IriParserError, IriReason};
+    /// let _ = IriParserError::Syntax { reason: IriReason::Port, index: 0 };
     /// ```
     ///
     /// ```compile_fail,E0639
-    /// use ltr8_internet::{IriConstraint, IriError};
-    /// let _ = IriError::Constraint { constraint: IriConstraint::Schemes };
+    /// use ltr8_internet::{IriConstraint, IriParserError};
+    /// let _ = IriParserError::Constraint { constraint: IriConstraint::Schemes };
     /// ```
     ///
     /// ```
-    /// use ltr8_internet::{IriError, IriReason};
-    /// fn f(error: IriError) -> Option<(IriReason, usize)> {
+    /// use ltr8_internet::{IriParserError, IriReason};
+    /// fn f(error: IriParserError) -> Option<(IriReason, usize)> {
     ///     match error {
-    ///         IriError::Syntax { reason, index, .. } => Some((reason, index)),
+    ///         IriParserError::Syntax { reason, index, .. } => Some((reason, index)),
     ///         _ => None,
     ///     }
     /// }
     /// ```
-    IriError, IriReason, IriConstraint, usize,
+    IriParserError, IriReason, IriConstraint, usize,
     "The text is no reference.",
     "The text is of a length that the options refuse, or a reference that they refuse."
 }
@@ -368,7 +368,7 @@ fn scan(iri: bool, t: &[u8]) -> Result<Parts, Fault> {
 /// assert_eq!(iri.host_kind(), Some(HostKind::RegName));
 /// assert_eq!(iri.path(), "/rfc/rfc1808.txt");
 /// assert!(!iri.is_relative());
-/// # Ok::<(), ltr8_internet::IriError>(())
+/// # Ok::<(), ltr8_internet::IriParserError>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Iri {
@@ -388,7 +388,7 @@ impl Iri {
     ///
     /// The text is no URI reference, with the [`IriReason`] and its index, or it is longer than
     /// 8,192 code points.
-    pub fn parse_uri<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, IriError> {
+    pub fn parse_uri<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, IriParserError> {
         IriParser::URI.parse(text)
     }
 
@@ -399,7 +399,7 @@ impl Iri {
     ///
     /// The text is no IRI reference, with the [`IriReason`] and its index, or it is longer than
     /// 8,192 code points.
-    pub fn parse_iri<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, IriError> {
+    pub fn parse_iri<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, IriParserError> {
         IriParser::IRI.parse(text)
     }
 
@@ -526,14 +526,14 @@ const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 /// folded to lower case, in order and without repeats.
 ///
 /// ```
-/// use ltr8_internet::{IriConstraint, IriError, IriParser};
+/// use ltr8_internet::{IriConstraint, IriParser, IriParserError};
 ///
 /// let web = IriParser::uri_builder().schemes(&["http", "HTTPS"]).max_length(65536).build()?;
 ///
 /// assert!(web.is_valid("https://example.com/"));
 /// assert!(matches!(
 ///     web.parse("ftp://example.com/"),
-///     Err(IriError::Constraint { constraint: IriConstraint::Schemes, .. }),
+///     Err(IriParserError::Constraint { constraint: IriConstraint::Schemes, .. }),
 /// ));
 /// # Ok::<(), ltr8_internet::BuildError>(())
 /// ```
@@ -594,7 +594,7 @@ impl IriParser {
     ///
     /// The text is of a length that the options refuse, or no reference, or one that the options
     /// refuse.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<Iri, IriError> {
+    pub fn parse<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<Iri, IriParserError> {
         let t = text.as_ref();
         let parts = self.read(t)?;
         // A text that is read is UTF-8: an octet of no character is refused as a character.
@@ -608,17 +608,24 @@ impl IriParser {
         self.read(text.as_ref()).is_ok()
     }
 
-    fn read(&self, t: &[u8]) -> Result<Parts, IriError> {
+    fn read(&self, t: &[u8]) -> Result<Parts, IriParserError> {
         if let Some(constraint) = self.length_violation(t) {
-            return Err(IriError::Constraint { constraint });
+            let bound = match constraint {
+                IriConstraint::MinLength => self.min_length,
+                _ => Some(self.max_length.unwrap_or(MAX_LENGTH)),
+            };
+            return Err(IriParserError::Constraint { constraint, bound });
         }
         let parts = scan(self.grammar == Grammar::Iri, t)
-            .map_err(|(reason, index)| IriError::Syntax { reason, index })?;
+            .map_err(|(reason, index)| IriParserError::Syntax { reason, index })?;
         let scheme = parts
             .scheme
             .map(|Span(from, to)| &t[from as usize..to as usize]);
         match self.judge(scheme, parts.fragment.is_some()) {
-            Some(constraint) => Err(IriError::Constraint { constraint }),
+            Some(constraint) => Err(IriParserError::Constraint {
+                constraint,
+                bound: None,
+            }),
             None => Ok(parts),
         }
     }

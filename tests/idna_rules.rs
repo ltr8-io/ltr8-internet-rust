@@ -2,13 +2,13 @@
 //! text that only the rule refuses or admits, and the order of the names of a template.
 
 use ltr8_internet::{
-    HostName, HostNameError, HostNameReason, PunycodeError, PunycodeReason, UriTemplate,
+    HostName, HostNameParserError, HostNameReason, PunycodeError, PunycodeReason, UriTemplate,
     decode_punycode,
 };
 
 fn refused(text: &str) -> HostNameReason {
     match HostName::parse(text) {
-        Err(HostNameError::Syntax { reason, .. }) => reason,
+        Err(HostNameParserError::Syntax { reason, .. }) => reason,
         other => panic!("{text:?} gave {other:?}"),
     }
 }

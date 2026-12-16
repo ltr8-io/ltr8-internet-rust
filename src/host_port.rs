@@ -114,30 +114,31 @@ code_enum! {
 }
 
 refusal_error! {
+    option_only;
     /// A text refused as a host and port, or a host and port that a parser's options refuse.
     ///
     /// A refusal holds nothing of the text. Both variants are `#[non_exhaustive]`:
     ///
     /// ```compile_fail,E0639
-    /// use ltr8_internet::{HostPortError, HostPortReason};
-    /// let _ = HostPortError::Syntax { reason: HostPortReason::Port, index: None };
+    /// use ltr8_internet::{HostPortParserError, HostPortReason};
+    /// let _ = HostPortParserError::Syntax { reason: HostPortReason::Port, index: None };
     /// ```
     ///
     /// ```compile_fail,E0639
-    /// use ltr8_internet::{HostPortConstraint, HostPortError};
-    /// let _ = HostPortError::Constraint { constraint: HostPortConstraint::MinPort };
+    /// use ltr8_internet::{HostPortConstraint, HostPortParserError};
+    /// let _ = HostPortParserError::Constraint { constraint: HostPortConstraint::MinPort };
     /// ```
     ///
     /// ```
-    /// use ltr8_internet::{HostPortError, HostPortReason};
-    /// fn f(error: HostPortError) -> Option<(HostPortReason, Option<usize>)> {
+    /// use ltr8_internet::{HostPortParserError, HostPortReason};
+    /// fn f(error: HostPortParserError) -> Option<(HostPortReason, Option<usize>)> {
     ///     match error {
-    ///         HostPortError::Syntax { reason, index, .. } => Some((reason, index)),
+    ///         HostPortParserError::Syntax { reason, index, .. } => Some((reason, index)),
     ///         _ => None,
     ///     }
     /// }
     /// ```
-    HostPortError, HostPortReason, HostPortConstraint, Option<usize>,
+    HostPortParserError, HostPortReason, HostPortConstraint, Option<usize>,
     "The text is no host and port.",
     "The text is a host and port that the parser's options refuse."
 }
@@ -150,7 +151,7 @@ refusal_error! {
 /// let host_port = HostPort::parse("[2001:db8::1]:8080")?;
 /// assert_eq!(host_port.port(), Some(8080));
 /// assert_eq!(host_port.to_string(), "[2001:db8::1]:8080");
-/// # Ok::<(), ltr8_internet::HostPortError>(())
+/// # Ok::<(), ltr8_internet::HostPortParserError>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct HostPort {
@@ -226,7 +227,7 @@ impl HostPort {
     /// # Errors
     ///
     /// The text is no host and port, with the [`HostPortReason`] and its index.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, HostPortError> {
+    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, HostPortParserError> {
         HostPortParser::ANY.parse(text)
     }
 
@@ -274,9 +275,9 @@ impl fmt::Display for HostPort {
 }
 
 impl FromStr for HostPort {
-    type Err = HostPortError;
+    type Err = HostPortParserError;
 
-    fn from_str(text: &str) -> Result<Self, HostPortError> {
+    fn from_str(text: &str) -> Result<Self, HostPortParserError> {
         Self::parse(text)
     }
 }
@@ -345,7 +346,10 @@ impl HostPortParser {
     /// # Errors
     ///
     /// The text is no host and port, or it is one that the options refuse.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<HostPort, HostPortError> {
+    pub fn parse<T: AsRef<[u8]> + ?Sized>(
+        &self,
+        text: &T,
+    ) -> Result<HostPort, HostPortParserError> {
         let mut forms = Forms::new();
         let (host, port) = self.read(text.as_ref(), &mut forms)?;
         let host = match host {
@@ -362,12 +366,16 @@ impl HostPortParser {
         self.read(text.as_ref(), &mut Forms::new()).is_ok()
     }
 
-    fn read(&self, t: &[u8], forms: &mut Forms) -> Result<(Scanned, Option<u16>), HostPortError> {
-        let (host, port) =
-            scan(t, forms).map_err(|(reason, index)| HostPortError::Syntax { reason, index })?;
+    fn read(
+        &self,
+        t: &[u8],
+        forms: &mut Forms,
+    ) -> Result<(Scanned, Option<u16>), HostPortParserError> {
+        let (host, port) = scan(t, forms)
+            .map_err(|(reason, index)| HostPortParserError::Syntax { reason, index })?;
         let named = matches!(host, Scanned::Name);
         match self.judge(named && forms.internationalized, port) {
-            Some(constraint) => Err(HostPortError::Constraint { constraint }),
+            Some(constraint) => Err(HostPortParserError::Constraint { constraint }),
             None => Ok((host, port)),
         }
     }

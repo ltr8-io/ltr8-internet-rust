@@ -11,12 +11,13 @@ use std::path::Path;
 use std::rc::Rc;
 
 use ltr8_internet::{
-    AddressError, EuiError, Host, HostError, HostName, HostNameError, HostNameParser, HostPort,
-    HostPortError, HostPortParser, Ipv4AddressParser, Ipv4Network, Ipv4NetworkParser,
-    Ipv6AddressParser, Ipv6Network, Ipv6NetworkParser, Iri, IriError, IriParser, Mailbox,
-    MailboxError, MailboxParser, NetworkError, PunycodeError, UriTemplate, UriTemplateError,
-    UriTemplateParser, decode_punycode, encode_punycode, eui48_text, eui64_text, is_eui48,
-    is_eui64, is_ipv4, is_ipv6, parse_eui48, parse_eui64, parse_ipv4, parse_ipv6,
+    AddressParserError, EuiError, Host, HostError, HostName, HostNameParser, HostNameParserError,
+    HostPort, HostPortParser, HostPortParserError, Ipv4AddressParser, Ipv4Network,
+    Ipv4NetworkParser, Ipv6AddressParser, Ipv6Network, Ipv6NetworkParser, Iri, IriParser,
+    IriParserError, Mailbox, MailboxParser, MailboxParserError, NetworkParserError, PunycodeError,
+    UriTemplate, UriTemplateParser, UriTemplateParserError, decode_punycode, encode_punycode,
+    eui48_text, eui64_text, is_eui48, is_eui64, is_ipv4, is_ipv6, parse_eui48, parse_eui64,
+    parse_ipv4, parse_ipv6,
 };
 use serde_json::{Map, Value, json};
 use suite::{Answer, Asked, Case};
@@ -27,6 +28,8 @@ use suite::{Answer, Asked, Case};
 enum Said {
     Accepted(Value, Option<String>),
     Reason(String, Option<usize>),
+    /// A refusal of the limit kind: the limit's name in the suite's terms, and its index.
+    Limit(String, Option<usize>),
     Constraint(String),
 }
 
@@ -66,6 +69,21 @@ macro_rules! refusal {
             }
         }
     };
+    ($error:ident, syntax_and_limit) => {
+        impl Refusal for $error {
+            fn said(&self) -> Said {
+                match self {
+                    $error::Syntax { reason, index, .. } => {
+                        Said::Reason(reason.code().into(), (*index).index())
+                    }
+                    $error::Limit { limit, index, .. } => {
+                        Said::Limit(limit.code().into(), (*index).index())
+                    }
+                    other => panic!("{other:?} is no refusal of the suite"),
+                }
+            }
+        }
+    };
     ($error:ident, syntax) => {
         impl Refusal for $error {
             fn said(&self) -> Said {
@@ -80,16 +98,16 @@ macro_rules! refusal {
     };
 }
 
-refusal!(AddressError, both);
-refusal!(NetworkError, both);
+refusal!(AddressParserError, both);
+refusal!(NetworkParserError, both);
 refusal!(EuiError, syntax);
-refusal!(HostNameError, both);
+refusal!(HostNameParserError, both);
 refusal!(HostError, syntax);
-refusal!(HostPortError, both);
-refusal!(MailboxError, both);
-refusal!(IriError, both);
-refusal!(UriTemplateError, both);
-refusal!(PunycodeError, syntax);
+refusal!(HostPortParserError, both);
+refusal!(MailboxParserError, both);
+refusal!(IriParserError, both);
+refusal!(UriTemplateParserError, both);
+refusal!(PunycodeError, syntax_and_limit);
 
 fn said<T, E: Refusal>(
     answer: Result<T, E>,
@@ -818,6 +836,12 @@ fn write(format: &str, value: &Value) -> Result<Result<String, String>, String> 
                 }
                 return Ok(Err(reason.code().into()));
             }
+            Err(PunycodeError::Limit { limit, index, .. }) => {
+                if index.is_some() {
+                    return Err(format!("the writer's refusal has the index {index:?}"));
+                }
+                return Ok(Err(limit.code().into()));
+            }
             Err(other) => panic!("{other:?} is no refusal of the suite"),
         },
         "uri-template-expansion" => return expansion(value),
@@ -919,12 +943,17 @@ fn judge(case: &Case) -> Result<Asking, String> {
     };
     let expected = match &case.answer {
         Answer::Accepted(value, written) => Said::Accepted(value.clone(), written.clone()),
-        Answer::Reason(reason, index) => Said::Reason(
-            reason.clone(),
-            index
+        // A case refused for a listed limit passes only if the refusal is of the limit kind.
+        Answer::Reason(reason, index) => {
+            let index = index
                 .map(|index| byte_index(units, &text, index))
-                .transpose()?,
-        ),
+                .transpose()?;
+            if limits().contains(reason.as_str()) {
+                Said::Limit(reason.clone(), index)
+            } else {
+                Said::Reason(reason.clone(), index)
+            }
+        }
         Answer::Constraint(constraint) => Said::Constraint(constraint.clone()),
         Answer::Options | Answer::Written(_) => return Err("states no answer to a read".into()),
     };
@@ -969,6 +998,17 @@ fn judge(case: &Case) -> Result<Asking, String> {
         (engine.value)(&text, name)?;
     }
     Ok(Asking::Asked)
+}
+
+/// The limits that the hub's README lists, which is read once.
+fn limits() -> &'static std::collections::BTreeSet<String> {
+    static LIMITS: std::sync::OnceLock<std::collections::BTreeSet<String>> =
+        std::sync::OnceLock::new();
+    LIMITS.get_or_init(|| {
+        let directory = suite::directory("ltr8-internet", "LTR8_HUB_INTERNET");
+        let contract = std::fs::read_to_string(directory.join("README.md")).expect("a README");
+        suite::limits_of(&contract)
+    })
 }
 
 /// An accepted answer holds the value, and the written text where the case states one.
