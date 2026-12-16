@@ -51,26 +51,26 @@ refusal_error! {
     /// `#[non_exhaustive]`, so that a member can be added to either:
     ///
     /// ```compile_fail,E0639
-    /// use ltr8_internet::{AddressError, AddressReason};
-    /// let _ = AddressError::Syntax { reason: AddressReason::UnexpectedEnd, index: 0 };
+    /// use ltr8_internet::{AddressParserError, AddressReason};
+    /// let _ = AddressParserError::Syntax { reason: AddressReason::UnexpectedEnd, index: 0 };
     /// ```
     ///
     /// ```compile_fail,E0639
-    /// use ltr8_internet::{AddressConstraint, AddressError};
-    /// let _ = AddressError::Constraint { constraint: AddressConstraint::Within };
+    /// use ltr8_internet::{AddressConstraint, AddressParserError};
+    /// let _ = AddressParserError::Constraint { constraint: AddressConstraint::Within };
     /// ```
     ///
     /// ```
-    /// use ltr8_internet::{AddressConstraint, AddressError, AddressReason};
-    /// fn f(error: AddressError) -> Option<(AddressReason, usize)> {
+    /// use ltr8_internet::{AddressConstraint, AddressParserError, AddressReason};
+    /// fn f(error: AddressParserError) -> Option<(AddressReason, usize)> {
     ///     match error {
-    ///         AddressError::Syntax { reason, index, .. } => Some((reason, index)),
-    ///         AddressError::Constraint { constraint: AddressConstraint::Within, .. } => None,
+    ///         AddressParserError::Syntax { reason, index, .. } => Some((reason, index)),
+    ///         AddressParserError::Constraint { constraint: AddressConstraint::Within, .. } => None,
     ///         _ => None,
     ///     }
     /// }
     /// ```
-    AddressError, AddressReason, AddressConstraint, usize,
+    AddressParserError, AddressReason, AddressConstraint, usize,
     "The text is no address.",
     "The address is one that the parser's options refuse."
 }
@@ -248,8 +248,8 @@ pub(crate) fn scan_ipv6(t: &[u8], start: usize, to: usize) -> Result<[u8; 16], F
     Ok(octets)
 }
 
-fn syntax((reason, index): Fault) -> AddressError {
-    AddressError::Syntax { reason, index }
+fn syntax((reason, index): Fault) -> AddressParserError {
+    AddressParserError::Syntax { reason, index }
 }
 
 /// Reads an IPv4 address: four dec-octets of `0` to `255` with no leading zero, and nothing else.
@@ -267,9 +267,9 @@ fn syntax((reason, index): Fault) -> AddressError {
 ///
 /// assert_eq!(parse_ipv4("192.0.2.1")?.octets(), [192, 0, 2, 1]);
 /// assert!(parse_ipv4("192.0.2.01").is_err());
-/// # Ok::<(), ltr8_internet::AddressError>(())
+/// # Ok::<(), ltr8_internet::AddressParserError>(())
 /// ```
-pub fn parse_ipv4<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Ipv4Addr, AddressError> {
+pub fn parse_ipv4<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Ipv4Addr, AddressParserError> {
     let t = text.as_ref();
     let mut octets = [0u8; 4];
     scan_ipv4(t, 0, t.len(), 0, &mut octets).map_err(syntax)?;
@@ -292,9 +292,9 @@ pub fn parse_ipv4<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Ipv4Addr, Address
 ///
 /// assert_eq!(parse_ipv6("2001:DB8::1")?.to_string(), "2001:db8::1");
 /// assert!(parse_ipv6("fe80::1%eth0").is_err());
-/// # Ok::<(), ltr8_internet::AddressError>(())
+/// # Ok::<(), ltr8_internet::AddressParserError>(())
 /// ```
-pub fn parse_ipv6<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Ipv6Addr, AddressError> {
+pub fn parse_ipv6<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Ipv6Addr, AddressParserError> {
     let t = text.as_ref();
     scan_ipv6(t, 0, t.len()).map(Ipv6Addr::from).map_err(syntax)
 }
@@ -369,10 +369,13 @@ macro_rules! address_parser {
             pub fn parse<T: AsRef<[u8]> + ?Sized>(
                 &self,
                 text: &T,
-            ) -> Result<$address, AddressError> {
+            ) -> Result<$address, AddressParserError> {
                 let address = $parse(text)?;
                 match self.violation(&address) {
-                    Some(constraint) => Err(AddressError::Constraint { constraint }),
+                    Some(constraint) => Err(AddressParserError::Constraint {
+                constraint,
+                bound: None,
+            }),
                     None => Ok(address),
                 }
             }

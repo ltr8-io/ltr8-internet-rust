@@ -87,7 +87,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `decode_punycode`, `encode_punycode` | RFC 3492 |
 | `idna_property`, `IdnaProperty`, `idna_unicode_version` | A code point's IDNA2008 property, and the Unicode version it comes from |
 | `BuildError` | Options that make no parser |
-| the `*Error`, `*Reason`, `*Constraint` types | A refusal: `Syntax { reason, index }` or `Constraint { constraint }` |
+| the `*Error`, `*Reason`, `*Constraint` types | A refusal: `Syntax { reason, index }` or `Constraint { constraint, bound }`; of Punycode, `Limit { limit, bound, index }` |
 
 A text is anything that gives its bytes (`T: AsRef<[u8]> + ?Sized`), and an index counts bytes. The
 text may be no UTF-8: an octet that is none is refused where it stands, as any other character
@@ -121,10 +121,11 @@ text is read no further than its limit allows, which ltr8-unicode-units decides.
 | URI Template (`UriTemplateParser`) | 8,192 | 65,536 |
 | Mailbox, with `allow_dot_atom_domain` | 1,024 | 8,192 |
 
-- **A text past a limit** is refused as a constraint, `Constraint { constraint: MaxLength }` (or
-  `MinLength`), with no index, and the message says code points: "more code points than the
-  max_length option admits". It does not state the limit or the length: the error holds the option
-  that broke and no number, and a field for one would be a new public field. A text that is
+- **A text past a length option** is refused as a constraint, `Constraint { constraint: MaxLength,
+  bound }` (or `MinLength`), with no index, and the message says code points: "more code points than
+  the max_length option admits". The `bound` is `Some` of the figure the length was held to, in code
+  points, `min_length` or `max_length` (the default where it is not set), and `None` for every other
+  option; it is the option's figure, and nothing of the text. A text that is
   malformed is a `Syntax` refusal with a reason and an index, so the two are told apart by the
   variant. The `is_valid` of a parser answers only whether.
 - **The mailbox row** applies only with `allow_dot_atom_domain`. Without it the standards bound the
@@ -135,8 +136,13 @@ text is read no further than its limit allows, which ltr8-unicode-units decides.
   limits, 63 octets a label and 253 octets a name, as A-labels, and a longer text is refused as a
   label or a name after its labels are read (`LABEL_TOO_LONG`, `NAME_TOO_LONG`), so a text of
   1 MiB costs as much an octet as a short one (see the costs). Punycode is held to 256 code points,
-  which is the library's limit and not RFC 3492's, and a longer text is refused with the reason
-  `TOO_LONG` before the text is decoded.
+  which is the library's limit and not RFC 3492's, and a longer text is refused as
+  `PunycodeError::Limit { limit: PunycodeLimit::TooLong, bound: 256, index }` before the text is
+  decoded: the index is 0 of a text read, and none of a text written. It was the reason `TooLong`
+  of `PunycodeError::Syntax`.
+- **Every family's error is its `...ParserError`**, the enum of the kinds it refuses (`Syntax`,
+  `Constraint`, and for Punycode `Limit`), and `#[non_exhaustive]`: a later version may add a kind, so
+  a `match` on it keeps an arm for the rest. `EuiError` and `HostError` have one kind and no base.
 - **A host and port** is bounded by its host, as a host name is. A port's digits are not bounded,
   and leading zeros are read as the number: `a:00000001` is port 1, and so is the same with a
   million zeros.
@@ -148,14 +154,14 @@ text is read no further than its limit allows, which ltr8-unicode-units decides.
 To raise a default:
 
 ```rust
-use ltr8_internet::{IriConstraint, IriError, IriParser};
+use ltr8_internet::{IriConstraint, IriParserError, IriParser};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let text = format!("http://example.com/{}", "a".repeat(10_000));
     // The default of 8,192 octets refuses it, for its length.
     assert!(matches!(
         IriParser::iri_builder().build()?.parse(&text),
-        Err(IriError::Constraint { constraint: IriConstraint::MaxLength, .. })
+        Err(IriParserError::Constraint { constraint: IriConstraint::MaxLength, .. })
     ));
     // A parser raised to 16,384 octets reads it. The most that can be asked is 65,536.
     let parser = IriParser::iri_builder().max_length(16_384).build()?;

@@ -2,9 +2,10 @@
 //! a caller may raise it to, and what a limit is made of.
 
 use ltr8_internet::{
-    HostName, HostNameError, HostNameReason, Iri, IriConstraint, IriError, IriParser, Mailbox,
-    MailboxConstraint, MailboxError, MailboxParser, PunycodeError, PunycodeReason, UriTemplate,
-    UriTemplateConstraint, UriTemplateError, UriTemplateParser, decode_punycode, encode_punycode,
+    HostName, HostNameParserError, HostNameReason, Iri, IriConstraint, IriParser, IriParserError,
+    Mailbox, MailboxConstraint, MailboxParser, MailboxParserError, PunycodeError, PunycodeLimit,
+    UriTemplate, UriTemplateConstraint, UriTemplateParser, UriTemplateParserError, decode_punycode,
+    encode_punycode,
 };
 
 /// A reference of exactly this many octets, which is a path of one letter.
@@ -18,7 +19,7 @@ fn a_reference_is_read_to_8192_code_points_and_to_65536_where_a_caller_raises_it
         assert!(read(&reference(8192)).is_ok());
         assert!(matches!(
             read(&reference(8193)),
-            Err(IriError::Constraint {
+            Err(IriParserError::Constraint {
                 constraint: IriConstraint::MaxLength,
                 ..
             })
@@ -49,7 +50,7 @@ fn a_reference_is_read_to_8192_code_points_and_to_65536_where_a_caller_raises_it
             assert_eq!(
                 matches!(
                     verdict,
-                    Err(IriError::Constraint {
+                    Err(IriParserError::Constraint {
                         constraint: IriConstraint::MaxLength,
                         ..
                     })
@@ -72,7 +73,7 @@ fn a_reference_is_read_to_8192_code_points_and_to_65536_where_a_caller_raises_it
         assert!(
             !matches!(
                 at,
-                Err(IriError::Constraint {
+                Err(IriParserError::Constraint {
                     constraint: IriConstraint::MaxLength,
                     ..
                 })
@@ -81,7 +82,7 @@ fn a_reference_is_read_to_8192_code_points_and_to_65536_where_a_caller_raises_it
         );
         assert!(matches!(
             IriParser::IRI.parse(&ill_formed(bad, 8193)),
-            Err(IriError::Constraint {
+            Err(IriParserError::Constraint {
                 constraint: IriConstraint::MaxLength,
                 ..
             })
@@ -93,7 +94,7 @@ fn a_reference_is_read_to_8192_code_points_and_to_65536_where_a_caller_raises_it
     assert!(!least.is_valid("\u{e9}\u{e9}"));
     assert!(matches!(
         least.parse(&[0xE2u8, 0x82][..]),
-        Err(IriError::Constraint {
+        Err(IriParserError::Constraint {
             constraint: IriConstraint::MinLength,
             ..
         })
@@ -134,7 +135,7 @@ fn a_template_is_read_to_8192_code_points_and_to_65536_where_a_caller_raises_it(
     assert!(UriTemplate::parse(&template(8192)).is_ok());
     assert!(matches!(
         UriTemplate::parse(&template(8193)),
-        Err(UriTemplateError::Constraint {
+        Err(UriTemplateParserError::Constraint {
             constraint: UriTemplateConstraint::MaxLength,
             ..
         })
@@ -168,7 +169,7 @@ fn a_template_is_read_to_8192_code_points_and_to_65536_where_a_caller_raises_it(
     assert!(UriTemplate::parse(&wide(8192)).is_ok());
     assert!(matches!(
         UriTemplate::parse(&wide(8193)),
-        Err(UriTemplateError::Constraint {
+        Err(UriTemplateParserError::Constraint {
             constraint: UriTemplateConstraint::MaxLength,
             ..
         })
@@ -195,7 +196,7 @@ fn a_mailbox_of_any_dot_atom_domain_is_read_to_1024_code_points_and_to_8192_rais
     assert!(any.is_valid(&mailbox(1024)));
     assert!(matches!(
         any.parse(&mailbox(1025)),
-        Err(MailboxError::Constraint {
+        Err(MailboxParserError::Constraint {
             constraint: MailboxConstraint::MaxLength,
             ..
         })
@@ -251,12 +252,12 @@ fn a_mailbox_of_any_dot_atom_domain_is_read_to_1024_code_points_and_to_8192_rais
     let long_local = Mailbox::parse(&format!("{}@example.com", "a".repeat(65)));
     assert!(matches!(
         long_local,
-        Err(MailboxError::Syntax { index: None, .. })
+        Err(MailboxParserError::Syntax { index: None, .. })
     ));
     // The length is judged first, whatever else is wrong.
     assert!(matches!(
         any.parse(&format!("@@@{}", "\u{0}".repeat(2000))),
-        Err(MailboxError::Constraint {
+        Err(MailboxParserError::Constraint {
             constraint: MailboxConstraint::MaxLength,
             ..
         })
@@ -281,7 +282,7 @@ fn a_mailbox_of_any_dot_atom_domain_is_read_to_1024_code_points_and_to_8192_rais
             assert_eq!(
                 matches!(
                     wide.parse(&text),
-                    Err(MailboxError::Constraint {
+                    Err(MailboxParserError::Constraint {
                         constraint: MailboxConstraint::MaxLength,
                         ..
                     })
@@ -292,7 +293,7 @@ fn a_mailbox_of_any_dot_atom_domain_is_read_to_1024_code_points_and_to_8192_rais
         // Three code points are fewer than 4, whatever their octets.
         assert!(matches!(
             wide.parse(&format!("a@{unit}")),
-            Err(MailboxError::Constraint {
+            Err(MailboxParserError::Constraint {
                 constraint: MailboxConstraint::MinLength,
                 ..
             })
@@ -303,7 +304,7 @@ fn a_mailbox_of_any_dot_atom_domain_is_read_to_1024_code_points_and_to_8192_rais
     let two = [b'a', b'@', 0xE2, 0x82];
     assert!(matches!(
         wide.parse(&two[..]),
-        Err(MailboxError::Constraint {
+        Err(MailboxParserError::Constraint {
             constraint: MailboxConstraint::MinLength,
             ..
         })
@@ -315,14 +316,14 @@ fn a_mailbox_of_any_dot_atom_domain_is_read_to_1024_code_points_and_to_8192_rais
         .unwrap();
     assert!(matches!(
         least.parse("a@b"),
-        Err(MailboxError::Constraint {
+        Err(MailboxParserError::Constraint {
             constraint: MailboxConstraint::MinLength,
             ..
         })
     ));
     assert!(matches!(
         least.parse("a@@"),
-        Err(MailboxError::Constraint {
+        Err(MailboxParserError::Constraint {
             constraint: MailboxConstraint::MinLength,
             ..
         })
@@ -337,8 +338,9 @@ fn punycode_is_held_to_256_code_points_read_and_written() {
     let refused = decode_punycode(&text(257)).unwrap_err();
     assert!(matches!(
         refused,
-        PunycodeError::Syntax {
-            reason: PunycodeReason::TooLong,
+        PunycodeError::Limit {
+            limit: PunycodeLimit::TooLong,
+            bound: 256,
             index: Some(0),
             ..
         }
@@ -348,16 +350,18 @@ fn punycode_is_held_to_256_code_points_read_and_written() {
     for unit in ["\u{e9}", "\u{20ac}", "\u{1f600}"] {
         assert!(matches!(
             decode_punycode(&unit.repeat(257)).unwrap_err(),
-            PunycodeError::Syntax {
-                reason: PunycodeReason::TooLong,
+            PunycodeError::Limit {
+                limit: PunycodeLimit::TooLong,
+                bound: 256,
                 index: Some(0),
                 ..
             }
         ));
         assert!(!matches!(
             decode_punycode(&unit.repeat(256)).unwrap_err(),
-            PunycodeError::Syntax {
-                reason: PunycodeReason::TooLong,
+            PunycodeError::Limit {
+                limit: PunycodeLimit::TooLong,
+                bound: 256,
                 ..
             }
         ));
@@ -367,15 +371,17 @@ fn punycode_is_held_to_256_code_points_read_and_written() {
     for bad in [&[0xE2u8, 0x82][..], &[0xF0, 0x9F, 0x98]] {
         assert!(!matches!(
             decode_punycode(&bad.repeat(256)).unwrap_err(),
-            PunycodeError::Syntax {
-                reason: PunycodeReason::TooLong,
+            PunycodeError::Limit {
+                limit: PunycodeLimit::TooLong,
+                bound: 256,
                 ..
             }
         ));
         assert!(matches!(
             decode_punycode(&bad.repeat(257)).unwrap_err(),
-            PunycodeError::Syntax {
-                reason: PunycodeReason::TooLong,
+            PunycodeError::Limit {
+                limit: PunycodeLimit::TooLong,
+                bound: 256,
                 ..
             }
         ));
@@ -385,16 +391,18 @@ fn punycode_is_held_to_256_code_points_read_and_written() {
     let refused = encode_punycode(&"a".repeat(256)).unwrap_err();
     assert!(matches!(
         refused,
-        PunycodeError::Syntax {
-            reason: PunycodeReason::TooLong,
+        PunycodeError::Limit {
+            limit: PunycodeLimit::TooLong,
+            bound: 256,
             index: None,
             ..
         }
     ));
     assert!(matches!(
         encode_punycode(&"\u{e9}".repeat(5000)).unwrap_err(),
-        PunycodeError::Syntax {
-            reason: PunycodeReason::TooLong,
+        PunycodeError::Limit {
+            limit: PunycodeLimit::TooLong,
+            bound: 256,
             index: None,
             ..
         }
@@ -413,7 +421,7 @@ fn a_host_name_is_held_to_63_octets_a_label_and_253_a_name() {
     assert!(HostName::is_valid(&name(&[63])));
     assert!(matches!(
         HostName::parse(&name(&[64])),
-        Err(HostNameError::Syntax {
+        Err(HostNameParserError::Syntax {
             reason: HostNameReason::LabelTooLong,
             index: Some(0),
             ..
@@ -423,7 +431,7 @@ fn a_host_name_is_held_to_63_octets_a_label_and_253_a_name() {
     assert!(HostName::is_valid(&name(&[63, 63, 63, 61])));
     assert!(matches!(
         HostName::parse(&name(&[63, 63, 63, 62])),
-        Err(HostNameError::Syntax {
+        Err(HostNameParserError::Syntax {
             reason: HostNameReason::NameTooLong,
             index: None,
             ..
@@ -445,7 +453,7 @@ fn a_host_name_is_held_to_63_octets_a_label_and_253_a_name() {
                 );
                 labels.push(label.clone());
             }
-            Err(HostNameError::Syntax {
+            Err(HostNameParserError::Syntax {
                 reason: HostNameReason::NameTooLong,
                 index: None,
                 ..
@@ -461,5 +469,75 @@ fn a_host_name_is_held_to_63_octets_a_label_and_253_a_name() {
     assert!(
         parsed.unicode().len() > 253,
         "the name is longer as U-labels"
+    );
+}
+
+/// A refusal of a length carries the figure the length was held to, the default where `max_length`
+/// is not set, and every other refusal of an option carries none.
+#[test]
+fn a_refusal_of_a_length_carries_its_bound() {
+    let iri = IriParser::IRI.parse(&"a".repeat(8193)).unwrap_err();
+    assert!(matches!(
+        iri,
+        IriParserError::Constraint {
+            constraint: IriConstraint::MaxLength,
+            bound: Some(8192),
+            ..
+        }
+    ));
+    let short = IriParser::iri_builder()
+        .min_length(40)
+        .build()
+        .unwrap()
+        .parse("a:b")
+        .unwrap_err();
+    assert!(matches!(
+        short,
+        IriParserError::Constraint {
+            constraint: IriConstraint::MinLength,
+            bound: Some(40),
+            ..
+        }
+    ));
+    let schemes = IriParser::iri_builder()
+        .schemes(&["https"])
+        .build()
+        .unwrap()
+        .parse("ftp://a")
+        .unwrap_err();
+    assert!(matches!(
+        schemes,
+        IriParserError::Constraint {
+            constraint: IriConstraint::Schemes,
+            bound: None,
+            ..
+        }
+    ));
+    let template = UriTemplateParser::builder()
+        .max_length(10)
+        .build()
+        .unwrap()
+        .parse(&"a".repeat(11))
+        .unwrap_err();
+    assert!(matches!(
+        template,
+        UriTemplateParserError::Constraint {
+            bound: Some(10),
+            ..
+        }
+    ));
+    let long = decode_punycode(&"a".repeat(257)).unwrap_err();
+    assert!(matches!(
+        long,
+        PunycodeError::Limit {
+            limit: PunycodeLimit::TooLong,
+            bound: 256,
+            index: Some(0),
+            ..
+        }
+    ));
+    assert_eq!(
+        long.to_string(),
+        "more than 256 octets of Punycode, at byte 0"
     );
 }

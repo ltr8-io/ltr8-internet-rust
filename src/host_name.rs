@@ -73,25 +73,25 @@ refusal_error! {
     /// `#[non_exhaustive]`:
     ///
     /// ```compile_fail,E0639
-    /// use ltr8_internet::{HostNameError, HostNameReason};
-    /// let _ = HostNameError::Syntax { reason: HostNameReason::Empty, index: None };
+    /// use ltr8_internet::{HostNameParserError, HostNameReason};
+    /// let _ = HostNameParserError::Syntax { reason: HostNameReason::Empty, index: None };
     /// ```
     ///
     /// ```compile_fail,E0639
-    /// use ltr8_internet::{HostNameConstraint, HostNameError};
-    /// let _ = HostNameError::Constraint { constraint: HostNameConstraint::AllowIdn };
+    /// use ltr8_internet::{HostNameConstraint, HostNameParserError};
+    /// let _ = HostNameParserError::Constraint { constraint: HostNameConstraint::AllowIdn };
     /// ```
     ///
     /// ```
-    /// use ltr8_internet::{HostNameError, HostNameReason};
-    /// fn f(error: HostNameError) -> Option<(HostNameReason, Option<usize>)> {
+    /// use ltr8_internet::{HostNameParserError, HostNameReason};
+    /// fn f(error: HostNameParserError) -> Option<(HostNameReason, Option<usize>)> {
     ///     match error {
-    ///         HostNameError::Syntax { reason, index, .. } => Some((reason, index)),
+    ///         HostNameParserError::Syntax { reason, index, .. } => Some((reason, index)),
     ///         _ => None,
     ///     }
     /// }
     /// ```
-    HostNameError, HostNameReason, HostNameConstraint, Option<usize>,
+    HostNameParserError, HostNameReason, HostNameConstraint, Option<usize>,
     "The text is no host name.",
     "The text is a host name that the parser's options refuse."
 }
@@ -366,7 +366,7 @@ pub(crate) fn scan(t: &[u8], forms: &mut Forms) -> Result<(), Fault> {
 /// assert_eq!(name.ascii(), "xn--strae-oqa.example");
 /// assert_eq!(name.unicode(), "stra\u{df}e.example");
 /// assert_eq!(name.to_string(), "stra\u{df}e.example");
-/// # Ok::<(), ltr8_internet::HostNameError>(())
+/// # Ok::<(), ltr8_internet::HostNameParserError>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct HostName {
@@ -386,7 +386,7 @@ impl HostName {
     ///
     /// The text is no host name, with the [`HostNameReason`] and the index of the character, the
     /// label or the name it names.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, HostNameError> {
+    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, HostNameParserError> {
         HostNameParser::ANY.parse(text)
     }
 
@@ -449,9 +449,9 @@ impl fmt::Display for HostName {
 }
 
 impl FromStr for HostName {
-    type Err = HostNameError;
+    type Err = HostNameParserError;
 
-    fn from_str(text: &str) -> Result<Self, HostNameError> {
+    fn from_str(text: &str) -> Result<Self, HostNameParserError> {
         Self::parse(text)
     }
 }
@@ -467,7 +467,7 @@ impl FromStr for HostName {
 /// bounded by its standards, 63 octets a label and 253 a name, and has no length option.
 ///
 /// ```
-/// use ltr8_internet::{HostNameConstraint, HostNameError, HostNameParser};
+/// use ltr8_internet::{HostNameConstraint, HostNameParserError, HostNameParser};
 ///
 /// static ASCII_ONLY: HostNameParser = match HostNameParser::builder().allow_idn(false).build() {
 ///     Ok(parser) => parser,
@@ -477,7 +477,7 @@ impl FromStr for HostName {
 /// assert!(ASCII_ONLY.is_valid("example.com"));
 /// assert!(matches!(
 ///     ASCII_ONLY.parse("xn--strae-oqa.example"),
-///     Err(HostNameError::Constraint { constraint: HostNameConstraint::AllowIdn, .. }),
+///     Err(HostNameParserError::Constraint { constraint: HostNameConstraint::AllowIdn, .. }),
 /// ));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -506,7 +506,10 @@ impl HostNameParser {
     /// # Errors
     ///
     /// The text is no host name, or it is one that the options refuse.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<HostName, HostNameError> {
+    pub fn parse<T: AsRef<[u8]> + ?Sized>(
+        &self,
+        text: &T,
+    ) -> Result<HostName, HostNameParserError> {
         let mut forms = Forms::new();
         self.read(text.as_ref(), &mut forms)?;
         Ok(HostName::from_forms(&forms))
@@ -518,10 +521,13 @@ impl HostNameParser {
         self.read(text.as_ref(), &mut Forms::new()).is_ok()
     }
 
-    pub(crate) fn read(&self, t: &[u8], forms: &mut Forms) -> Result<(), HostNameError> {
-        scan(t, forms).map_err(|(reason, index)| HostNameError::Syntax { reason, index })?;
+    pub(crate) fn read(&self, t: &[u8], forms: &mut Forms) -> Result<(), HostNameParserError> {
+        scan(t, forms).map_err(|(reason, index)| HostNameParserError::Syntax { reason, index })?;
         match self.judge(forms.internationalized) {
-            Some(constraint) => Err(HostNameError::Constraint { constraint }),
+            Some(constraint) => Err(HostNameParserError::Constraint {
+                constraint,
+                bound: None,
+            }),
             None => Ok(()),
         }
     }

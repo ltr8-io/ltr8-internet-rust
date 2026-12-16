@@ -116,6 +116,10 @@ macro_rules! refusal_error {
             Constraint {
                 /// The option that is broken.
                 constraint: $constraint,
+                /// The figure the text's length was held to, in code points, for `min_length` and
+                /// `max_length`; `None` for every other option. It is the option's figure, and
+                /// nothing of the text.
+                bound: Option<usize>,
             },
         }
 
@@ -126,7 +130,7 @@ macro_rules! refusal_error {
                         write!(f, "{reason}")?;
                         $crate::error::at(f, *index)
                     }
-                    Self::Constraint { constraint } => {
+                    Self::Constraint { constraint, .. } => {
                         // A length is said in code points, which is what the options count. The
                         // limit is not in the message: the variant holds the option alone, and a
                         // field for it would be public.

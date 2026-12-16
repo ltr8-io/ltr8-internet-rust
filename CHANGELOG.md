@@ -5,6 +5,18 @@ port; its patch is this port's own.
 
 ## Unreleased
 
+Refs ltr8-io/ltr8-internet#61.
+
+- Changed: each family's error is its `ParserError`, the base of its kinds, and was its `Error`:
+  `AddressParserError`, `NetworkParserError`, `HostNameParserError`, `HostPortParserError`,
+  `IriParserError`, `MailboxParserError` and `UriTemplateParserError`. `EuiError` and `HostError`
+  have one kind and keep their names.
+- Added: `Constraint` carries `bound: Option<usize>`, the figure a text's length was held to for
+  `min_length` and `max_length`, and `None` for every other option.
+- Changed: Punycode's 256 code points, read and written, is a limit: `PunycodeError::Limit { limit,
+  bound, index }`, of the new `PunycodeLimit::TooLong`, with the bound 256 and the index 0 of a text
+  read and none of a text written. `PunycodeReason::TooLong` is removed.
+
 - Added: the first implementation, of the network identifiers of the hub's contract: IPv4 and IPv6
   addresses and CIDR networks, EUI-48 and EUI-64 addresses, host names by IDNA2008, hosts and hosts
   with ports, mailboxes, URI and IRI references, URI Templates with their expansion, and Punycode,
