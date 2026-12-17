@@ -3,7 +3,7 @@
 What each version of `ltr8-internet` changed. Its `MAJOR.MINOR` is the project's, the same in every
 port; its patch is this port's own.
 
-## Unreleased
+## 1.0.0 - 2026-12-17
 
 The first release (ltr8-io/ltr8-internet#35). It reads the network identifiers of the hub's
 contract: IPv4 and IPv6 addresses and CIDR networks, EUI-48 and EUI-64 addresses, host names by

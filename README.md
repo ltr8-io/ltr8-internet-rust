@@ -20,9 +20,18 @@ Rust port of the ltr8-internet project, one library in several languages, whose 
 https://ltr8.io/internet/rust/, and the documentation of the ltr8 libraries is published at
 https://ltr8.io.
 
-Nothing is released yet. ltr8-unicode-units is its released 1.0, and ltr8-unicode-identifier a
-commit of ltr8-unicode-identifier-rust, which moves to its released version before this port is
-released.
+## Install
+
+```sh
+cargo add ltr8-internet
+```
+
+Or in `Cargo.toml`:
+
+```toml
+[dependencies]
+ltr8-internet = "1.0"
+```
 
 ## Use
 
@@ -218,8 +227,8 @@ that are kept hold 9 and 8 bytes. A refusal allocates nothing.
 40, `Iri` 96, `Host` 32, `HostPort` 40, `Ipv4Network` 5, `Ipv6Network` 17. The compiled code,
 summed over the sections of each release `rlib` for `thumbv7m-none-eabi` with
 `scripts/section-sums.py` (text, read-only data, data and bss; debug sections left out), is
-107,812 bytes for this crate, of which the reads that are generic over `T` are counted where a
-program uses them and not here, and 355,356 for ltr8-unicode-identifier, whose tables are 275,754
+109,941 bytes for this crate, of which the reads that are generic over `T` are counted where a
+program uses them and not here, and 360,272 for ltr8-unicode-identifier, whose tables are 276,232
 of them, and 155,892 for `unicode-normalization`.
 
 ## Requirements
@@ -261,4 +270,5 @@ policy in full.
 
 Copyright (c) 2026, [Litterat Pty Ltd](https://litterat.io).
 
-Apache License 2.0; see [LICENSE](LICENSE).
+Apache License 2.0; see
+[LICENSE](https://github.com/ltr8-io/ltr8-internet-rust/blob/main/LICENSE).

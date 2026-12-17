@@ -35,8 +35,8 @@ Five rules are the project's:
   panics and none returns a value for a text that is wrong.
 - **A change starts from an issue at the hub**, which a commit and a pull request name as
   `Refs ltr8-io/ltr8-internet#N` and never close. No issue is opened here.
-- **The ports agree on `MAJOR.MINOR`, and the patch is this port's own.** `Cargo.toml` holds `0.0.0`
-  and `publish = false` until the owner agrees one.
+- **The ports agree on `MAJOR.MINOR`, and the patch is this port's own.** `Cargo.toml` holds the
+  version last agreed for release; publishing is the owner's act (Releasing).
 
 ## Build
 
@@ -66,11 +66,9 @@ with wrong answers in it and fails unless the reader fails and names each one: t
 (`ltr8cases.py plant`), one wrong answer of each member the reader compares
 (`scripts/plant-answers.py`), and a fault of layout.
 
-**The dependency.** `ltr8-unicode-identifier` is a git dependency at a commit, since it is not yet
-released. It **moves to its released version before this port is released**, and `Cargo.lock`
-moves with it. `ltr8-unicode-units` is the released `1.0` from crates.io. The test of the
-dependencies allows those crates and what they bring, `unicode-normalization`, `tinyvec` and
-`tinyvec_macros`, and nothing else.
+**The dependency.** `ltr8-unicode-identifier` is the released `1.1` and `ltr8-unicode-units` the
+released `1.0`, both from crates.io. The test of the dependencies allows those crates and what they
+bring, `unicode-normalization`, `tinyvec` and `tinyvec_macros`, and nothing else.
 
 **Time and memory are searched for, and no test holds a clock.** `examples/search.rs` tries shapes
 of text for each format, prints time and the peak of memory as a multiple of the text's octets, and
@@ -108,7 +106,7 @@ permanent: crates.io makes a version public at once and holds nothing for a revi
 stops new dependents and deletes nothing. So the owner approves before it is published:
 
 1. **ltr8-unicode-identifier is released first.** crates.io refuses a crate with a git dependency,
-   so the release change names ltr8-unicode-identifier by its released version, in `Cargo.toml` and
+   so this crate names ltr8-unicode-identifier by its released version, in `Cargo.toml` and
    `Cargo.lock`, and the test that holds the dependencies (`tests/surface.rs`) follows it.
 2. **The change that sets the version** (`release/X.Y.Z`) sets it in `Cargo.toml` and
    `Cargo.lock`, removes `publish = false` and the comment above it, gives the changelog's section
