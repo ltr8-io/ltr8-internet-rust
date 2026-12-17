@@ -20,9 +20,18 @@ Rust port of the ltr8-internet project, one library in several languages, whose 
 https://ltr8.io/internet/rust/, and the documentation of the ltr8 libraries is published at
 https://ltr8.io.
 
-Nothing is released yet. ltr8-unicode-units is its released 1.0, and ltr8-unicode-identifier a
-commit of ltr8-unicode-identifier-rust, which moves to its released version before this port is
-released.
+## Install
+
+```sh
+cargo add ltr8-internet
+```
+
+Or in `Cargo.toml`:
+
+```toml
+[dependencies]
+ltr8-internet = "1.0"
+```
 
 ## Use
 
@@ -261,4 +270,5 @@ policy in full.
 
 Copyright (c) 2026, [Litterat Pty Ltd](https://litterat.io).
 
-Apache License 2.0; see [LICENSE](LICENSE).
+Apache License 2.0; see
+[LICENSE](https://github.com/ltr8-io/ltr8-internet-rust/blob/main/LICENSE).

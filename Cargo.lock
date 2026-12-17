@@ -10,7 +10,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "ltr8-internet"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "ltr8-unicode-identifier",
  "ltr8-unicode-units",
@@ -19,17 +19,19 @@ dependencies = [
 
 [[package]]
 name = "ltr8-unicode-identifier"
-version = "0.0.0"
-source = "git+https://github.com/ltr8-io/ltr8-unicode-identifier-rust?rev=c7e512cb82592f0cabfc6edefd3a88cbdedb0728#c7e512cb82592f0cabfc6edefd3a88cbdedb0728"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "815d7d1962bd90dbd05d12587ceda9cbe94f42e5882366c69948a1ae401228d1"
 dependencies = [
+ "ltr8-unicode-units",
  "unicode-normalization",
 ]
 
 [[package]]
 name = "ltr8-unicode-units"
-version = "1.0.0"
+version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b449f0eecba889298d57f5604630a328c35c7c361a3cec17b94e666df0bf2407"
+checksum = "8e10083f4fa0cbbfef160e59d613b0f102e556bb15def2c2a6fab03fb14b2bf8"
 
 [[package]]
 name = "memchr"

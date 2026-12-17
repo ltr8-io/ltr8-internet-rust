@@ -1,8 +1,6 @@
 [package]
 name = "ltr8-internet"
-# No version is agreed, and nothing is published. The owner sets both.
-version = "0.0.0"
-publish = false
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Network identifiers for Rust: URIs and IRIs, IP addresses, CIDR networks, EUIs, host names and mailboxes"
@@ -20,9 +18,8 @@ include = ["/src/", "/CHANGELOG.md", "/LICENSE", "/NOTICE", "/README.md"]
 # itself. The library needs `alloc`, as this crate does.
 ltr8-unicode-units = "1.0"
 # What a host name's verdict reads of Unicode: the normal forms, `General_Category`, `Bidi_Class`,
-# the joining types and the scripts. The library carries no table of its own. A git dependency is
-# held to a commit; it moves to the released version before this crate is released.
-ltr8-unicode-identifier = { git = "https://github.com/ltr8-io/ltr8-unicode-identifier-rust", rev = "c7e512cb82592f0cabfc6edefd3a88cbdedb0728" }
+# the joining types and the scripts. The library carries no table of its own.
+ltr8-unicode-identifier = "1.1"
 
 [dev-dependencies]
 # Reads the hub's conformance suite.

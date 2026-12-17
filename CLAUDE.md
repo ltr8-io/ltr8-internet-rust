@@ -35,8 +35,8 @@ Five rules are the project's:
   panics and none returns a value for a text that is wrong.
 - **A change starts from an issue at the hub**, which a commit and a pull request name as
   `Refs ltr8-io/ltr8-internet#N` and never close. No issue is opened here.
-- **The ports agree on `MAJOR.MINOR`, and the patch is this port's own.** `Cargo.toml` holds `0.0.0`
-  and `publish = false` until the owner agrees one.
+- **The ports agree on `MAJOR.MINOR`, and the patch is this port's own.** `Cargo.toml` holds the
+  version last agreed for release; publishing is the owner's act (Releasing).
 
 ## Build
 
@@ -66,40 +66,9 @@ with wrong answers in it and fails unless the reader fails and names each one: t
 (`ltr8cases.py plant`), one wrong answer of each member the reader compares
 (`scripts/plant-answers.py`), and a fault of layout.
 
-**The dependency.** `ltr8-unicode-identifier` is a git dependency at a commit, since it is not yet
-released. It **moves to its released version before this port is released**, and `Cargo.lock`
-moves with it. `ltr8-unicode-units` is the released `1.0` from crates.io. The test of the
-dependencies allows those crates and what they bring, `unicode-normalization`, `tinyvec` and
-`tinyvec_macros`, and nothing else.
-
-**Time and memory are searched for, and no test holds a clock.** `examples/search.rs` tries shapes
-of text for each format, prints time and the peak of memory as a multiple of the text's octets, and
-asserts a bound on memory, that the shape it names is the dearest it tried (within a tolerance) and
-that cost per octet does not grow between sizes. Run it again before the README's figures change.
-`scripts/section-sums.py` sums the sections of a release `rlib` for the README's sizes.
-
-`Cargo.lock` is committed, so that a dependency's new version breaks no build here.
-
-## A change
-
-All work goes through a pull request: a branch off `main`, a pull request against `main`, and
-nothing committed to `main` directly. A pull request of code is reviewed by someone who did not
-write it. Whoever writes a change does not merge it.
-
-Before a pull request, run these and report the results:
-
-1. **The CI job, every step and in its order** (Build), on both versions of Rust. Count the tests
-   that ran, and the suite's cases.
-2. **A fix's test fails without the fix.** Undo the change in a copy, run the new test, watch it
-   fail.
-3. **Comments in every edited file say why, never what** (Conventions).
-4. **`README.md` and `CHANGELOG.md` say what the library now does**, where a caller can see it.
-5. **Each invariant below still names the test that holds it**, and each is broken once, in a copy,
-   to see that test fail.
-6. **A change to the surface** is a change to the hub's `docs/surface.md` too.
-
-A commit ends with `Refs ltr8-io/ltr8-internet#N`, then the co-author line. CI is matched to the
-head commit: `gh run list --commit "$(git rev-parse HEAD)"`.
+**The dependency.** `ltr8-unicode-identifier` is the released `1.1` and `ltr8-unicode-units` the released
+`1.0`, both from crates.io. The test of the dependencies allows those crates and what they bring,
+`unicode-normalization`, `tinyvec` and `tinyvec_macros`, and nothing else.
 
 ## Releasing
 
@@ -108,7 +77,7 @@ permanent: crates.io makes a version public at once and holds nothing for a revi
 stops new dependents and deletes nothing. So the owner approves before it is published:
 
 1. **ltr8-unicode-identifier is released first.** crates.io refuses a crate with a git dependency,
-   so the release change names ltr8-unicode-identifier by its released version, in `Cargo.toml` and
+   so this crate names ltr8-unicode-identifier by its released version, in `Cargo.toml` and
    `Cargo.lock`, and the test that holds the dependencies (`tests/surface.rs`) follows it.
 2. **The change that sets the version** (`release/X.Y.Z`) sets it in `Cargo.toml` and
    `Cargo.lock`, removes `publish = false` and the comment above it, gives the changelog's section

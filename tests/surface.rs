@@ -261,7 +261,7 @@ fn the_idna_property_of_a_character_and_the_version_are_asked() {
 }
 
 /// The library depends on ltr8-unicode-units and on ltr8-unicode-identifier, and on what they
-/// bring, and on nothing else. The second is a commit of its repository until it is released.
+/// bring, and on nothing else. The second is a released version from crates.io.
 /// ltr8-unicode-units brings nothing.
 #[test]
 fn the_library_depends_on_the_ltr8_unicode_libraries_and_what_they_bring_alone() {
@@ -278,11 +278,7 @@ fn the_library_depends_on_the_ltr8_unicode_libraries_and_what_they_bring_alone()
         .collect();
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert_eq!(lines[0], "ltr8-unicode-units = \"1.0\"");
-    assert!(
-        lines[1].starts_with("ltr8-unicode-identifier = "),
-        "{lines:?}"
-    );
-    assert!(lines[1].contains("rev = \""), "{lines:?}");
+    assert_eq!(lines[1], "ltr8-unicode-identifier = \"1.1\"");
     // The lock lists dev-dependencies too, which are the one that reads the suite and what it
     // brings. What the dependency brings is what the lock gives for it.
     let lock = include_str!("../Cargo.lock");
@@ -323,10 +319,15 @@ fn the_library_depends_on_the_ltr8_unicode_libraries_and_what_they_bring_alone()
             }
         }
     }
-    let allowed: BTreeSet<String> = ["unicode-normalization", "tinyvec", "tinyvec_macros"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    let allowed: BTreeSet<String> = [
+        "ltr8-unicode-units",
+        "unicode-normalization",
+        "tinyvec",
+        "tinyvec_macros",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
     assert!(
         brought.is_subset(&allowed),
         "the dependency brings {brought:?}"
