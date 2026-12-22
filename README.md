@@ -17,7 +17,7 @@ It uses `core::net` for an address, needs no standard library, uses no `unsafe`,
 dependencies, both of the ltr8 family: ltr8-unicode-units and ltr8-unicode-identifier. It is the
 Rust port of the ltr8-internet project, one library in several languages, whose hub is
 [ltr8-io/ltr8-internet](https://github.com/ltr8-io/ltr8-internet). This port's page is
-https://ltr8.io/internet/rust/, and the documentation of the ltr8 libraries is published at
+https://ltr8.io/internet/rust, and the documentation of the ltr8 libraries is published at
 https://ltr8.io.
 
 ## Install
