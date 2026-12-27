@@ -32,8 +32,9 @@ Five rules are the project's:
 - **The value's type is the language's, where it has one.** An address is `core::net`'s. A network,
   a name, a reference, a template and a mailbox have no type in Rust, so they are the library's.
 - **A read refuses with a typed error** that carries a stable reason and an index of bytes, or the
-  option broken, and a format's write refuses with the error its read gives. They are the contract between ports; the message is this port's own. No read
-  panics and none returns a value for a text that is wrong.
+  option broken, and a format's write refuses with the error its read gives. They are the contract
+  between ports; the message is this port's own. No read panics and none returns a value for a
+  text that is wrong.
 - **A change starts from an issue at the hub**, which a commit and a pull request name as
   `Refs ltr8-io/ltr8-internet#N` and never close. No issue is opened here.
 - **The ports agree on `MAJOR.MINOR`, and the patch is this port's own.** `Cargo.toml` holds the
@@ -147,8 +148,9 @@ stops new dependents and deletes nothing. So the owner approves before it is pub
 Each is easy to break silently; the test that holds it is named.
 
 - **Every case of the hub's suite runs and passes, but the 130 of a capability the port lacks**
-  (`lone_surrogates`, `NOT_UNICODE`, `other_family_network`). The counts are asserted by family, by
-  format, by capability and in all (`the_port_answers_every_case`). The 20 cases of an option no
+  (the 116 of `lone_surrogates`, the 5 of `NOT_UNICODE` among them, and the 14 of
+  `other_family_network`). The counts are asserted by family, by format, by capability and in all
+  (`the_port_answers_every_case`). The 20 cases of an option no
   Rust type holds run as refusals of the options. A suite not fetched fails
   (`a_suite_that_is_not_fetched_fails`), and a wrong answer is found (`scripts/test-planted.sh`).
 - **The length is judged first, in code points**, each ill-formed subpart of UTF-8 one, by
