@@ -1515,6 +1515,7 @@ fn the_port_answers_every_case() {
     let mut failures = Vec::new();
     let (mut lone, mut not_unicode, mut other_family, mut octets, mut unspeakable) =
         (0, 0, 0, 0, 0);
+    let mut not_unicode_alone = 0;
     let mut skipped = 0;
     let mut families: BTreeMap<String, usize> = BTreeMap::new();
     let mut formats: BTreeMap<String, usize> = BTreeMap::new();
@@ -1537,6 +1538,7 @@ fn the_port_answers_every_case() {
         }
         lone += usize::from(holds_lone);
         not_unicode += usize::from(is_not_unicode);
+        not_unicode_alone += usize::from(is_not_unicode && !holds_lone);
         if matches!(case.asked, Asked::Octets(_)) {
             octets += 1;
         }
@@ -1557,9 +1559,10 @@ fn the_port_answers_every_case() {
     let ran = suite.cases.len() - skipped;
     println!(
         "{} files, {ran} cases run, {} passed, {skipped} skipped for the capabilities \
-         lone_surrogates ({lone}), NOT_UNICODE ({not_unicode}) and other_family_network \
-         ({other_family}), {} faults; {unspeakable} of those run state an option that its type \
-         cannot hold; octets {octets}, TOO_LONG {too_long}, PREFIX_OF_COMPOSITE {prefix_of_composite}",
+         lone_surrogates ({lone}, the {not_unicode} of NOT_UNICODE among them) and \
+         other_family_network ({other_family}), {} faults; {unspeakable} of those run state an \
+         option that its type cannot hold; octets {octets}, TOO_LONG {too_long}, \
+         PREFIX_OF_COMPOSITE {prefix_of_composite}",
         suite.files,
         ran - failures.len(),
         suite.faults.len()
@@ -1603,6 +1606,13 @@ fn the_port_answers_every_case() {
     assert_eq!(
         not_unicode, 5,
         "the declaration of NOT_UNICODE marks the cases it skips"
+    );
+    // The line names the cases of NOT_UNICODE within those of lone_surrogates, so that its figures
+    // sum to the cases skipped; a case of the one outside the other would make the line untrue.
+    assert_eq!(
+        (not_unicode_alone, lone + other_family),
+        (0, skipped),
+        "each case of NOT_UNICODE holds a lone surrogate"
     );
     assert_eq!(
         other_family, 14,
