@@ -48,11 +48,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ipv6AddressFormat::STANDARD.write(&mut text, address)?;
     assert_eq!(text, "2001:db8::1");
 
-    // An EUI is a number, written in upper case with hyphens.
+    // An EUI is its octets, or their number, written in upper case with hyphens.
     let eui = EuiFormat::STANDARD.read("00:00:5e:00:53:01")?;
+    assert_eq!(eui, [0, 0, 0x5E, 0, 0x53, 1]);
     let mut text = String::new();
-    EuiFormat::STANDARD.write(&mut text, eui)?;
+    EuiFormat::STANDARD.write(&mut text, &eui)?;
     assert_eq!(text, "00-00-5E-00-53-01");
+    assert_eq!(EuiFormat::STANDARD.read_u64("00-00-5E-00-53-01")?, 0x5E00_5301);
 
     // A host name is read by IDNA2008, and holds the A-label and the U-label of its text.
     let name = HostName::parse("B\u{fc}cher.example")?;
@@ -101,7 +103,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `Ipv4AddressFormat`, `Ipv6AddressFormat` and builders | Read and write an `Ipv4Addr` or `Ipv6Addr`, or its bits; options `within` and `excluding`, lists of networks |
 | `Ipv4Network`, `Ipv6Network` | An address and a prefix length; its host bits are kept as written, and its own `parse` admits them |
 | `Ipv4NetworkFormat`, `Ipv6NetworkFormat` and builders | Read and write a network with no host bit set, or its bits and length; options `min_prefix`, `max_prefix`, `within`, `excluding` |
-| `EuiFormat`, `EuiFormatBuilder`, `EuiWidth` | Read and write an EUI-48 or an EUI-64, as a `u64` or as octets; option `width` |
+| `EuiFormat`, `EuiFormatBuilder`, `EuiWidth` | Read and write an EUI-48 or an EUI-64, as octets or, by `read_u64` and `write_parts`, as a `u64`; option `width` |
 | `Sink` | Where a format writes: a `String` or a `Vec<u8>` |
 | `HostName`, `HostNameParser` | A name with its `ascii()` and `unicode()` forms; option `allow_idn` |
 | `Host`, `HostPort`, `HostPortParser` | A name or an address; with a port; options `allow_idn`, `allow_no_port`, `min_port`, `max_port` |
@@ -148,9 +150,9 @@ host and port, mailbox, reference and template parsers are as they were.
 | `NetworkParserError::Constraint { constraint: ZeroHostBits }` | `NetworkParserError::HostBits` |
 | `NetworkParserError::Constraint { constraint: MinPrefix }`, `MaxPrefix` | `NetworkParserError::Bound { constraint, bound }`, with the option's figure |
 | `NetworkConstraint::ZeroHostBits` | gone: `HostBits` is its variant |
-| `parse_eui48(text)`, `parse_eui64(text)` of `[u8; 6]`, `[u8; 8]` | `EuiFormat::STANDARD.read_bytes(text)`, `EuiFormat::new(EuiWidth::Eui64).read_bytes(text)` of a `Vec<u8>`, or `read` of a `u64` |
+| `parse_eui48(text)`, `parse_eui64(text)` of `[u8; 6]`, `[u8; 8]` | `EuiFormat::STANDARD.read(text)`, `EuiFormat::new(EuiWidth::Eui64).read(text)` of a `Vec<u8>`, or `read_u64` of a `u64` |
 | `is_eui48(text)`, `is_eui64(text)` | `EuiFormat::STANDARD.is_valid(text)`, `EuiFormat::new(EuiWidth::Eui64).is_valid(text)` |
-| `eui48_text(&octets)`, `eui64_text(&octets)` | `format.write_bytes(&mut text, &octets)`, or `format.write(&mut text, number)` |
+| `eui48_text(&octets)`, `eui64_text(&octets)` | `format.write(&mut text, &octets)`, or `format.write_parts(&mut text, number)` |
 | `Ipv4Network::parse`, `is_valid` and `FromStr`, which admit host bits | the same |
 
 ## What was read

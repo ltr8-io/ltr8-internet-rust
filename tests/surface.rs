@@ -184,10 +184,10 @@ fn a_read_gives_the_value_or_the_error_itself() {
     let _: Result<Ipv4Network, NetworkParserError> = Ipv4Network::parse("1.2.3.4/32");
     let _: Result<Ipv4Network, NetworkParserError> = Ipv4NetworkFormat::STANDARD.read("1.2.3.4/32");
     let _: Result<Ipv6Network, NetworkParserError> = Ipv6NetworkFormat::STANDARD.read("::/0");
-    let _: Result<u64, EuiError> = EuiFormat::STANDARD.read("00-00-00-00-00-00");
-    let _: Result<Vec<u8>, EuiError> = EuiFormat::STANDARD.read_bytes("00-00-00-00-00-00");
+    let _: Result<u64, EuiError> = EuiFormat::STANDARD.read_u64("00-00-00-00-00-00");
+    let _: Result<Vec<u8>, EuiError> = EuiFormat::STANDARD.read("00-00-00-00-00-00");
     let _: Result<&str, EuiError> = EuiFormat::STANDARD.read_str("00-00-00-00-00-00");
-    let _: Option<u64> = EuiFormat::STANDARD.try_read("00-00-00-00-00-00");
+    let _: Option<u64> = EuiFormat::STANDARD.try_read_u64("00-00-00-00-00-00");
     let _: Result<String, PunycodeError> = ltr8_internet::decode_punycode("a-");
     let _: Result<String, PunycodeError> = ltr8_internet::encode_punycode("a");
     let _: Result<Ipv4NetworkFormat, BuildError> = Ipv4NetworkFormat::builder().build();
@@ -197,7 +197,7 @@ fn a_read_gives_the_value_or_the_error_itself() {
         Ipv4AddressFormat::STANDARD.write(&mut String::new(), std::net::Ipv4Addr::LOCALHOST);
     let _: Result<(), NetworkParserError> =
         Ipv6NetworkFormat::STANDARD.write_parts(&mut Vec::new(), 0, 0);
-    let _: Result<(), EuiError> = EuiFormat::STANDARD.write_bytes(&mut Vec::new(), &[0; 6]);
+    let _: Result<(), EuiError> = EuiFormat::STANDARD.write(&mut Vec::new(), &[0; 6]);
     let _: bool = HostName::is_valid("a");
     let _: bool = Iri::is_uri("a");
     let _: bool = HostNameParser::ANY.is_valid(b"a");

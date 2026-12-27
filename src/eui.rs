@@ -1,5 +1,5 @@
 //! EUI-48 and EUI-64 addresses, as RFC 9542 section 1.1 writes them. Rust has no type for one, so
-//! the value is a `u64` of its octets, the first the highest, or the octets themselves.
+//! the value is its octets, or a `u64` of them, the first the highest.
 
 use alloc::vec::Vec;
 use core::error::Error;
@@ -203,14 +203,18 @@ const fn unwritable() -> EuiError {
 /// ```
 /// use ltr8_internet::{EuiFormat, EuiWidth};
 ///
-/// let address = EuiFormat::STANDARD.read("00:00:5e:00:53:01")?;
-/// assert_eq!(address, 0x0000_5E00_5301);
+/// let octets = EuiFormat::STANDARD.read("00:00:5e:00:53:01")?;
+/// assert_eq!(octets, [0, 0, 0x5E, 0, 0x53, 1]);
 /// let mut text = String::new();
-/// EuiFormat::STANDARD.write(&mut text, address)?;
+/// EuiFormat::STANDARD.write(&mut text, &octets)?;
 /// assert_eq!(text, "00-00-5E-00-53-01");
 ///
 /// const EUI64: EuiFormat = EuiFormat::new(EuiWidth::Eui64);
-/// assert_eq!(EUI64.read_bytes("02-00-5E-10-00-00-00-01")?, [2, 0, 0x5E, 0x10, 0, 0, 0, 1]);
+/// let number = EUI64.read_u64("02-00-5E-10-00-00-00-01")?;
+/// assert_eq!(number, 0x0200_5E10_0000_0001);
+/// let mut text = String::new();
+/// EUI64.write_parts(&mut text, number)?;
+/// assert_eq!(text, "02-00-5E-10-00-00-00-01");
 /// # Ok::<(), ltr8_internet::EuiError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -254,8 +258,7 @@ impl EuiFormat {
         scan(text, self.width.octets())
     }
 
-    /// Reads the text to the EUI's octets as a number, the first octet the highest: an EUI-48 is
-    /// below 2^48.
+    /// Reads the text to the EUI's octets, six or eight, in one allocation of their size.
     ///
     /// A text is anything that gives its bytes, a `str` or octets that may be no UTF-8, and an
     /// index counts bytes. A range of a larger text is read from a slice of it, and an index counts
@@ -265,30 +268,31 @@ impl EuiFormat {
     ///
     /// The text is no EUI of the format's width, with the [`EuiReason`] and the index of the first
     /// character that is wrong.
-    pub fn read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<u64, EuiError> {
-        self.judge(text.as_ref()).map_err(syntax)
+    pub fn read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<Vec<u8>, EuiError> {
+        self.read_u64(text).map(|number| self.octets_of(number))
     }
 
-    /// What [`read`](Self::read) answers, or `None` where it refuses. It makes no error.
+    /// What [`read`](Self::read) answers, or `None` where it refuses. It makes no error, and
+    /// allocates nothing for a text it refuses.
     #[must_use]
-    pub fn try_read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Option<u64> {
-        self.judge(text.as_ref()).ok()
+    pub fn try_read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Option<Vec<u8>> {
+        self.try_read_u64(text).map(|number| self.octets_of(number))
     }
 
-    /// Reads the text to the EUI's octets, six or eight, in one allocation of their size.
+    /// Reads the text to the EUI's octets as a number, the first octet the highest: an EUI-48 is
+    /// below 2^48. It allocates nothing.
     ///
     /// # Errors
     ///
     /// Those of [`read`](Self::read).
-    pub fn read_bytes<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<Vec<u8>, EuiError> {
-        self.read(text).map(|number| self.octets_of(number))
+    pub fn read_u64<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<u64, EuiError> {
+        self.judge(text.as_ref()).map_err(syntax)
     }
 
-    /// What [`read_bytes`](Self::read_bytes) answers, or `None` where it refuses. It makes no
-    /// error, and allocates nothing for a text it refuses.
+    /// What [`read_u64`](Self::read_u64) answers, or `None` where it refuses. It makes no error.
     #[must_use]
-    pub fn try_read_bytes<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Option<Vec<u8>> {
-        self.try_read(text).map(|number| self.octets_of(number))
+    pub fn try_read_u64<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Option<u64> {
+        self.judge(text.as_ref()).ok()
     }
 
     /// Reads the text and answers it as it was given, borrowed: a text that [`read`](Self::read)
@@ -312,8 +316,8 @@ impl EuiFormat {
     }
 
     /// Reads the text and answers what the caller's function makes of the EUI's number, which
-    /// [`read`](Self::read) answers. The function is called once, after the text is judged, and
-    /// never for a text refused.
+    /// [`read_u64`](Self::read_u64) answers. The function is called once, after the text is judged,
+    /// and never for a text refused.
     ///
     /// # Errors
     ///
@@ -323,7 +327,7 @@ impl EuiFormat {
         text: &T,
         value: impl FnOnce(u64) -> V,
     ) -> Result<V, EuiError> {
-        self.read(text).map(value)
+        self.read_u64(text).map(value)
     }
 
     /// What [`read_value`](Self::read_value) answers, or `None` where it refuses. It makes no
@@ -333,7 +337,7 @@ impl EuiFormat {
         text: &T,
         value: impl FnOnce(u64) -> V,
     ) -> Option<V> {
-        self.try_read(text).map(value)
+        self.try_read_u64(text).map(value)
     }
 
     /// Whether [`read`](Self::read) reads the text. It makes no value and no error, and allocates
@@ -343,37 +347,37 @@ impl EuiFormat {
         self.judge(text.as_ref()).is_ok()
     }
 
-    /// Appends the EUI of this number, the first octet the highest, in RFC 9542's spelling: two
-    /// upper-case hexadecimal digits an octet, separated by `-`. The format's
-    /// [`read`](Self::read) of what it appends answers the same number.
-    ///
-    /// # Errors
-    ///
-    /// The number is an EUI-48's that has a bit set above the 48th, which no EUI-48 holds:
-    /// [`EuiError::Unwritable`] with [`UnwritableReason::EuiWidth`]. Nothing is appended.
-    pub fn write<S: Sink>(&self, sink: &mut S, address: u64) -> Result<(), EuiError> {
-        if !self.is_writable(address) {
-            return Err(unwritable());
-        }
-        self.append(sink, address);
-        Ok(())
-    }
-
-    /// Appends the EUI of these octets, as [`write`](Self::write) appends their number. The
-    /// format's [`read_bytes`](Self::read_bytes) of what it appends answers the same octets.
+    /// Appends the EUI of these octets in RFC 9542's spelling: two upper-case hexadecimal digits
+    /// an octet, separated by `-`. The format's [`read`](Self::read) of what it appends answers the
+    /// same octets.
     ///
     /// # Errors
     ///
     /// The octets are not six, or eight for an EUI-64: [`EuiError::Unwritable`] with
     /// [`UnwritableReason::EuiWidth`]. Nothing is appended.
-    pub fn write_bytes<S: Sink>(&self, sink: &mut S, octets: &[u8]) -> Result<(), EuiError> {
-        if !self.is_writable_bytes(octets) {
+    pub fn write<S: Sink>(&self, sink: &mut S, octets: &[u8]) -> Result<(), EuiError> {
+        if !self.is_writable(octets) {
             return Err(unwritable());
         }
         let number = octets
             .iter()
             .fold(0u64, |number, &octet| (number << 8) | u64::from(octet));
         self.append(sink, number);
+        Ok(())
+    }
+
+    /// Appends the EUI of this number, the first octet the highest, as [`write`](Self::write)
+    /// appends its octets, so that what [`read_value`](Self::read_value) hands goes both ways.
+    ///
+    /// # Errors
+    ///
+    /// The number is an EUI-48's that has a bit set above the 48th, which no EUI-48 holds:
+    /// [`EuiError::Unwritable`] with [`UnwritableReason::EuiWidth`]. Nothing is appended.
+    pub fn write_parts<S: Sink>(&self, sink: &mut S, address: u64) -> Result<(), EuiError> {
+        if !self.is_writable_parts(address) {
+            return Err(unwritable());
+        }
+        self.append(sink, address);
         Ok(())
     }
 
@@ -390,19 +394,19 @@ impl EuiFormat {
         Ok(())
     }
 
-    /// Whether [`write`](Self::write) writes the number. It spells nothing and allocates nothing.
+    /// Whether [`write`](Self::write) writes the octets. It spells nothing and allocates nothing.
     #[must_use]
-    pub const fn is_writable(&self, address: u64) -> bool {
+    pub const fn is_writable(&self, octets: &[u8]) -> bool {
+        octets.len() == self.width.octets()
+    }
+
+    /// Whether [`write_parts`](Self::write_parts) writes the number.
+    #[must_use]
+    pub const fn is_writable_parts(&self, address: u64) -> bool {
         match self.width {
             EuiWidth::Eui48 => address >> 48 == 0,
             EuiWidth::Eui64 => true,
         }
-    }
-
-    /// Whether [`write_bytes`](Self::write_bytes) writes the octets.
-    #[must_use]
-    pub const fn is_writable_bytes(&self, octets: &[u8]) -> bool {
-        octets.len() == self.width.octets()
     }
 
     /// Whether [`write_str`](Self::write_str) writes the text, which is where

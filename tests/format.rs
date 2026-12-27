@@ -79,15 +79,18 @@ fn every_read_of_a_text_octets_and_a_slice_answers_alike() {
     };
     assert_eq!((reason, index), (AddressReason::OctetCount, 7));
     let eui = "--00-00-5E-00-53-0G";
-    let EuiError::Syntax { reason, index, .. } = EuiFormat::STANDARD.read(&eui[2..]).unwrap_err()
+    let EuiError::Syntax { reason, index, .. } =
+        EuiFormat::STANDARD.read_u64(&eui[2..]).unwrap_err()
     else {
         panic!("no syntax");
     };
     assert_eq!((reason, index), (EuiReason::Digit, 16));
-    assert_eq!(EuiFormat::STANDARD.try_read(&eui[2..]), None);
+    assert_eq!(EuiFormat::STANDARD.try_read_u64(&eui[2..]), None);
     assert_eq!(
-        EuiFormat::STANDARD.read(&eui.as_bytes()[2..18]),
-        Err(EuiFormat::STANDARD.read("00-00-5E-00-53-0").unwrap_err())
+        EuiFormat::STANDARD.read_u64(&eui.as_bytes()[2..18]),
+        Err(EuiFormat::STANDARD
+            .read_u64("00-00-5E-00-53-0")
+            .unwrap_err())
     );
 }
 
@@ -267,12 +270,12 @@ fn what_a_format_reads_it_writes() {
             written[3] += 1;
         }
         for format in [EuiFormat::STANDARD, EUI64] {
-            if let Ok(number) = format.read(&text) {
+            if let Ok(number) = format.read_u64(&text) {
                 let mut by_value = String::new();
-                format.write(&mut by_value, number).unwrap();
+                format.write_parts(&mut by_value, number).unwrap();
                 let mut by_bytes = String::new();
                 format
-                    .write_bytes(&mut by_bytes, &format.read_bytes(&text).unwrap())
+                    .write(&mut by_bytes, &format.read(&text).unwrap())
                     .unwrap();
                 assert_eq!(by_value, by_bytes);
                 assert_eq!(by_value, text.replace(':', "-").to_uppercase());
@@ -283,13 +286,21 @@ fn what_a_format_reads_it_writes() {
         let wrote = Ipv6NetworkFormat::STANDARD.write_str(&mut given, &text);
         assert_eq!(wrote, Ipv6NetworkFormat::STANDARD.read(&text).map(|_| ()));
         assert_eq!(given, if wrote.is_ok() { text.as_str() } else { "" });
-        assert_eq!(
-            Ipv4AddressFormat::STANDARD.is_writable_str(&text),
-            Ipv4AddressFormat::STANDARD.is_valid(&text)
-        );
-        assert_eq!(
-            EuiFormat::STANDARD.is_writable_str(&text),
-            EuiFormat::STANDARD.is_valid(&text)
+        macro_rules! as_given {
+            ($($format:expr),+) => {$(
+                let mut given = String::from("^");
+                let wrote = $format.write_str(&mut given, &text);
+                assert_eq!(wrote, $format.read(&text).map(|_| ()), "{text:?}");
+                assert_eq!($format.is_writable_str(&text), wrote.is_ok());
+                assert_eq!(given[1..], *if wrote.is_ok() { text.as_str() } else { "" });
+            )+};
+        }
+        as_given!(
+            Ipv4AddressFormat::STANDARD,
+            Ipv6AddressFormat::STANDARD,
+            Ipv4NetworkFormat::STANDARD,
+            EuiFormat::STANDARD,
+            EUI64
         );
     }
     assert!(written.iter().all(|&count| count > 2_000), "{written:?}");
@@ -410,9 +421,9 @@ fn an_eui_of_another_width_is_unwritable() {
         (EUI64, u64::MAX, true),
         (EUI64, 0, true),
     ] {
-        assert_eq!(format.is_writable(number), writable);
+        assert_eq!(format.is_writable_parts(number), writable);
         let mut wrote = sink.clone();
-        let answer = format.write(&mut wrote, number);
+        let answer = format.write_parts(&mut wrote, number);
         if writable {
             assert_eq!(answer, Ok(()));
         } else {
@@ -429,8 +440,8 @@ fn an_eui_of_another_width_is_unwritable() {
     for (format, length) in [(EuiFormat::STANDARD, 6), (EUI64, 8)] {
         for given in [0, 1, 5, 6, 7, 8, 9, 16] {
             let octets = vec![0xAB; given];
-            assert_eq!(format.is_writable_bytes(&octets), given == length);
-            let answer = format.write_bytes(&mut sink, &octets);
+            assert_eq!(format.is_writable(&octets), given == length);
+            let answer = format.write(&mut sink, &octets);
             assert_eq!(answer.is_ok(), given == length);
         }
     }

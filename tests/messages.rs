@@ -91,8 +91,8 @@ fn a_refusal_shows_nothing_of_the_text() {
             Ipv6NetworkFormat::STANDARD.read(text),
             "network with no host bit"
         );
-        check!(EuiFormat::STANDARD.read(text), "EUI");
-        check!(EuiFormat::new(EuiWidth::Eui64).read(text), "EUI-64");
+        check!(EuiFormat::STANDARD.read_u64(text), "EUI");
+        check!(EuiFormat::new(EuiWidth::Eui64).read_u64(text), "EUI-64");
         check!(decode_punycode(text), "Punycode");
         check!(
             ltr8_internet::MailboxParser::builder()
@@ -161,7 +161,7 @@ fn a_refusal_of_ill_formed_octets_shows_nothing_of_them() {
         check!(decode_punycode(text));
         check!(Ipv4AddressFormat::STANDARD.read(text));
         check!(Ipv6NetworkFormat::STANDARD.read(text));
-        check!(EuiFormat::STANDARD.read(text));
+        check!(EuiFormat::STANDARD.read_u64(text));
     }
     assert!(shown > 45, "{shown}");
 }
@@ -199,7 +199,7 @@ fn a_refusal_says_its_reason_and_its_place() {
     );
     assert_eq!(format!("{error:?}"), "Unwritable { reason: PrefixLength }");
     let error = EuiFormat::STANDARD
-        .write(&mut String::new(), 1 << 48)
+        .write_parts(&mut String::new(), 1 << 48)
         .unwrap_err();
     assert_eq!(
         error.to_string(),

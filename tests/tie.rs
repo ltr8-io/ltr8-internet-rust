@@ -206,19 +206,19 @@ fn an_address_and_an_eui_are_bound_by_their_types() {
     assert_eq!(text, "192.0.2.1");
     let eui = EuiFormat::new(EuiWidth::Eui64);
     let bytes: Read<Vec<u8>, EuiError> = Box::new(move |text| {
-        eui.read_bytes(text).map_err(|error| FieldError {
+        eui.read(text).map_err(|error| FieldError {
             text: Some(text.to_owned()),
             error,
         })
     });
-    let write_bytes: Write<Vec<u8>, EuiError> = Box::new(move |sink, octets| {
-        eui.write_bytes(sink, octets)
+    let write_octets: Write<Vec<u8>, EuiError> = Box::new(move |sink, octets| {
+        eui.write(sink, octets)
             .map_err(|error| FieldError { text: None, error })
     });
     let octets = bytes("02:00:5e:10:00:00:00:01").unwrap();
     let mut text = String::new();
-    write_bytes(&mut text, &octets).unwrap();
+    write_octets(&mut text, &octets).unwrap();
     assert_eq!(text, "02-00-5E-10-00-00-00-01");
-    assert!(write_bytes(&mut text, &octets[..6].to_vec()).is_err());
+    assert!(write_octets(&mut text, &octets[..6].to_vec()).is_err());
     assert_eq!(text, "02-00-5E-10-00-00-00-01");
 }

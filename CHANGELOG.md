@@ -31,11 +31,11 @@ Added:
 - The reads `read`, of the value; `read_str`, the text as given and borrowed; and `read_value`,
   which hands the value's parts to a function: an address's bits, a network's bits and prefix
   length, and an EUI's number. `try_read`, `try_read_str` and `try_read_value` answer `None` and
-  make no error, and `is_valid` answers whether. An EUI is read as a `u64` by `read` and as octets
-  by `read_bytes` and `try_read_bytes`. Each takes a `str` or octets, and a range is a slice.
-- The writes `write`, of a value, `write_parts`, of its parts (`write_bytes` of an EUI's octets),
+  make no error, and `is_valid` answers whether. An EUI is read as its octets by `read` and as a
+  `u64` by `read_u64` and `try_read_u64`. Each takes a `str` or octets, and a range is a slice.
+- The writes `write`, of a value (an EUI's octets), `write_parts`, of its parts (an EUI's number),
   and `write_str`, of a text as given, into a `String` or a `Vec<u8>`, with `is_writable`,
-  `is_writable_parts` (`is_writable_bytes`) and `is_writable_str`. A write refuses what the
+  `is_writable_parts` and `is_writable_str`. A write refuses what the
   format's read refuses, with the same error, and a refused write appends nothing. `Sink` is the
   sealed trait of the two sinks.
 - `NetworkParserError::HostBits`, `NetworkParserError::Bound { constraint, bound }`, and

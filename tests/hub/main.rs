@@ -218,6 +218,17 @@ macro_rules! ask {
                 format.try_read_value(text, $value) == format.read_value(text, $value).ok(),
             ),
             ("is_valid", format.is_valid(text) == read.is_ok()),
+            ("write_str", {
+                // The text as given is written where it is read, refused as the read refuses it,
+                // and refused with nothing appended.
+                std::str::from_utf8(text).map_or(true, |given| {
+                    let mut sink = String::new();
+                    let wrote = format.write_str(&mut sink, given);
+                    wrote.clone().err() == read.clone().err()
+                        && format.is_writable_str(given) == read.is_ok()
+                        && sink == if wrote.is_ok() { given } else { "" }
+                })
+            }),
         ];
         parted.extend(
             checks
@@ -648,25 +659,25 @@ fn eui_engine(o: &Opts, width: EuiWidth) -> Reading<Made> {
     if format != EuiFormat::new(width) || EuiFormat::new(format.width()) != format {
         return Err(Stop::Fault("a format of the width is another".into()));
     }
-    let octets = usize::from(width.bits() / 8);
-    let shape = move |number: &u64| {
+    let shape = move |octets: &Vec<u8>| {
         let mut text = String::new();
-        let _ = format.write(&mut text, *number);
-        (json!(hex(&number.to_be_bytes()[8 - octets..])), Some(text))
+        let _ = format.write(&mut text, octets);
+        (json!(hex(octets)), Some(text))
     };
-    let parts = |number: &u64| *number;
+    // The value function is handed the octets as a number, the first the highest.
+    let parts = |octets: &Vec<u8>| {
+        octets
+            .iter()
+            .fold(0u64, |number, &octet| (number << 8) | u64::from(octet))
+    };
     Ok(Made::Engine(Engine {
         read: Box::new(move |t| {
             let said = ask!(format, t, shape, parts, |a| format!("{a:?}"));
-            let bytes = format.read_bytes(t).ok();
-            if bytes != format.try_read_bytes(t)
-                || bytes.map(|octets| hex(&octets))
-                    != format
-                        .read(t)
-                        .ok()
-                        .map(|number| hex(&number.to_be_bytes()[8 - octets..]))
+            let number = format.read_u64(t).ok();
+            if number != format.try_read_u64(t)
+                || number != format.read(t).ok().map(|octets| parts(&octets))
             {
-                return Said::Disagreement("read_bytes answers otherwise than read".into());
+                return Said::Disagreement("read_u64 answers otherwise than read".into());
             }
             said
         }),
@@ -681,21 +692,21 @@ fn eui_engine(o: &Opts, width: EuiWidth) -> Reading<Made> {
         plain_valid: Box::new(move |t| EuiFormat::new(width).is_valid(t)),
         is_any: true,
         accepted: Box::new(move |t, written| {
-            let number = format.read(t).map_err(|e| format!("{e:?}"))?;
-            let octets = format.read_bytes(t).map_err(|e| format!("{e:?}"))?;
+            let number = format.read_u64(t).map_err(|e| format!("{e:?}"))?;
+            let octets = format.read(t).map_err(|e| format!("{e:?}"))?;
             let wrote = writes(
-                |sink| format.write(sink, number),
-                |sink| format.write_bytes(sink, &octets),
-                |sink| format.write(sink, number),
+                |sink| format.write_parts(sink, number),
+                |sink| format.write(sink, &octets),
+                |sink| format.write_parts(sink, number),
             )?
             .map_err(|e| format!("a write of what was read is refused: {e:?}"))?;
             if written.is_some_and(|written| written != wrote) {
                 return Err(format!("the format wrote {wrote:?}"));
             }
-            if !format.is_writable(number) || !format.is_writable_bytes(&octets) {
+            if !format.is_writable_parts(number) || !format.is_writable(&octets) {
                 return Err("is_writable answers false for what is written".into());
             }
-            if format.read(&wrote) != Ok(number) {
+            if format.read_u64(&wrote) != Ok(number) {
                 return Err("what is written reads as another EUI".into());
             }
             as_given!(format, t)
@@ -1179,9 +1190,9 @@ fn write(format: &str, value: &Value) -> Result<Result<String, String>, String> 
                 .iter()
                 .fold(0u64, |number, &octet| (number << 8) | u64::from(octet));
             writes(
-                |sink| format.write(sink, address),
-                |sink| format.write_bytes(sink, &octets),
-                |sink| format.write(sink, address),
+                |sink| format.write_parts(sink, address),
+                |sink| format.write(sink, &octets),
+                |sink| format.write_parts(sink, address),
             )?
             .map_err(|e| format!("{e:?}"))?
         }

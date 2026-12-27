@@ -170,26 +170,27 @@ fn eui_text_is_the_octets_in_hex() {
         let octets: [u8; 8] = number.to_be_bytes();
         let hex: Vec<String> = octets.iter().map(|octet| format!("{octet:02X}")).collect();
         let mut upper = String::new();
-        EUI64.write(&mut upper, number).unwrap();
+        EUI64.write_parts(&mut upper, number).unwrap();
         assert_eq!(upper, hex.join("-"));
-        assert_eq!(EUI64.read_bytes(&upper).unwrap(), octets);
-        assert_eq!(EUI64.read(&upper).unwrap(), number);
+        assert_eq!(EUI64.read(&upper).unwrap(), octets);
+        assert_eq!(EUI64.read_u64(&upper).unwrap(), number);
         assert_eq!(
-            EUI64
-                .read_bytes(&upper.replace('-', ":").to_lowercase())
-                .unwrap(),
+            EUI64.read(&upper.replace('-', ":").to_lowercase()).unwrap(),
             octets
         );
         let six = &octets[..6];
         let mut text = String::new();
-        EuiFormat::STANDARD.write_bytes(&mut text, six).unwrap();
+        EuiFormat::STANDARD.write(&mut text, six).unwrap();
         assert_eq!(text, hex[..6].join("-"));
-        assert_eq!(EuiFormat::STANDARD.read_bytes(&text).unwrap(), six);
-        assert_eq!(EuiFormat::STANDARD.read(&text).unwrap(), number >> 16);
-        assert!(EuiFormat::STANDARD.read(&upper).is_err());
+        assert_eq!(EuiFormat::STANDARD.read(&text).unwrap(), six);
+        assert_eq!(EuiFormat::STANDARD.read_u64(&text).unwrap(), number >> 16);
+        assert!(EuiFormat::STANDARD.read_u64(&upper).is_err());
         // A number past 48 bits is no EUI-48, and is refused; one below is written.
-        assert_eq!(EuiFormat::STANDARD.is_writable(number), number >> 48 == 0);
-        assert!(EuiFormat::STANDARD.is_writable(number >> 16));
+        assert_eq!(
+            EuiFormat::STANDARD.is_writable_parts(number),
+            number >> 48 == 0
+        );
+        assert!(EuiFormat::STANDARD.is_writable_parts(number >> 16));
     }
 }
 
@@ -299,8 +300,8 @@ fn no_read_panics_on_any_octets_and_each_index_is_inside_the_text() {
         let _ = Ipv6Network::parse(&text);
         let _ = Ipv4NetworkFormat::STANDARD.read(&text);
         let _ = Ipv6NetworkFormat::STANDARD.read(&text);
-        let _ = EuiFormat::STANDARD.read(&text);
-        let _ = EUI64.read_bytes(&text);
+        let _ = EuiFormat::STANDARD.read_u64(&text);
+        let _ = EUI64.read(&text);
         // A refusal's index is in the text, and where the text is UTF-8 it is on a boundary.
         if let Err(ltr8_internet::IriParserError::Syntax { index, .. }) = Iri::parse_iri(&text) {
             assert!(index <= text.len());
