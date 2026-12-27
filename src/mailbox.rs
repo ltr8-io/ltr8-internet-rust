@@ -73,7 +73,11 @@ code_enum! {
 ///
 /// ```compile_fail,E0639
 /// use ltr8_internet::{MailboxConstraint, MailboxParserError};
-/// let _ = MailboxParserError::Length { constraint: MailboxConstraint::MaxLength, count: 2, bound: 1 };
+/// let _ = MailboxParserError::Length {
+///     constraint: MailboxConstraint::MaxLength,
+///     count: 2,
+///     bound: 1,
+/// };
 /// ```
 ///
 /// ```

@@ -827,7 +827,11 @@ enum Judged {
 /// assert!(SIMPLE.is_valid("{+path}/here"));
 /// assert!(matches!(
 ///     SIMPLE.read("{?q}"),
-///     Err(UriTemplateParserError::Bound { constraint: UriTemplateConstraint::MaxLevel, bound: 2, .. }),
+///     Err(UriTemplateParserError::Bound {
+///         constraint: UriTemplateConstraint::MaxLevel,
+///         bound: 2,
+///         ..
+///     }),
 /// ));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

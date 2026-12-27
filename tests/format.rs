@@ -11,8 +11,8 @@ use ltr8_internet::{
     HostPortReason, HostReason, Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat,
     Ipv6AddressFormat, Ipv6Network, Ipv6NetworkFormat, Iri, IriConstraint, IriFormat, IriGrammar,
     IriParserError, IriParts, Mailbox, MailboxConstraint, MailboxFormat, MailboxParserError,
-    NetworkParserError, UnwritableReason, UriTemplate, UriTemplateConstraint, UriTemplateFormat,
-    UriTemplateParserError,
+    MailboxReason, NetworkParserError, UnwritableReason, UriTemplate, UriTemplateConstraint,
+    UriTemplateFormat, UriTemplateParserError,
 };
 
 const EUI64: EuiFormat = EuiFormat::new(EuiWidth::Eui64);
@@ -1150,6 +1150,81 @@ fn a_length_refusal_carries_the_count_and_the_bound() {
     assert_eq!(format.max_length(), 1024);
     assert_eq!(IriFormat::STANDARD.max_length(), 8192);
     assert_eq!(UriTemplateFormat::STANDARD.max_length(), 8192);
+}
+
+/// A write by parts appends a name's text as given, where a write by value appends its U-label
+/// form; both read back to an equal host, and to an equal host and port.
+#[test]
+fn a_write_by_parts_appends_a_names_text_as_given() {
+    let host = HostFormat::STANDARD.read("Example.COM").unwrap();
+    let (mut parts, mut value) = (String::new(), String::new());
+    HostFormat::STANDARD
+        .read_value("Example.COM", |given| {
+            HostFormat::STANDARD.write_parts(&mut parts, given)
+        })
+        .unwrap()
+        .unwrap();
+    HostFormat::STANDARD.write(&mut value, &host).unwrap();
+    assert_eq!(
+        (parts.as_str(), value.as_str()),
+        ("Example.COM", "example.com")
+    );
+    assert_eq!(HostFormat::STANDARD.read(&parts), Ok(host.clone()));
+    let host_port = HostPortFormat::STANDARD.read("Example.COM:080").unwrap();
+    let (mut parts, mut value) = (String::new(), String::new());
+    HostPortFormat::STANDARD
+        .read_value("Example.COM:080", |given, port| {
+            HostPortFormat::STANDARD.write_parts(&mut parts, given, port)
+        })
+        .unwrap()
+        .unwrap();
+    HostPortFormat::STANDARD
+        .write(&mut value, &host_port)
+        .unwrap();
+    assert_eq!(
+        (parts.as_str(), value.as_str()),
+        ("Example.COM:80", "example.com:80")
+    );
+    assert_eq!(HostPortFormat::STANDARD.read(&parts), Ok(host_port));
+}
+
+/// A mailbox's length is judged only with `allow_dot_atom_domain`: a text past 1,024 code points
+/// that the format of no option reads is refused by its grammar, and a `min_length` refusal
+/// carries `min_length` as its bound, counted in code points.
+#[test]
+fn a_mailbox_is_judged_by_its_length_only_with_a_dot_atom_domain() {
+    let long = format!("{}@example.com", "a".repeat(2000));
+    let refused = MailboxFormat::STANDARD.read(&long);
+    assert!(matches!(
+        refused,
+        Err(MailboxParserError::Syntax {
+            reason: MailboxReason::LocalPartTooLong,
+            index: None,
+            ..
+        })
+    ));
+    let mut text = String::new();
+    assert_eq!(
+        MailboxFormat::STANDARD.write_str(&mut text, &long),
+        refused.map(|_| ())
+    );
+    assert!(text.is_empty());
+    let least = MailboxFormat::builder()
+        .allow_dot_atom_domain(true)
+        .min_length(9)
+        .build()
+        .unwrap();
+    let short = "\u{1f600}@\u{e9}.\u{1f600}";
+    assert!(matches!(
+        least.read(short),
+        Err(MailboxParserError::Length {
+            constraint: MailboxConstraint::MinLength,
+            count: 5,
+            bound: 9,
+            ..
+        })
+    ));
+    assert_eq!(least.try_read(short), None);
 }
 
 /// The formats of the six answer what they hold, a format built again from its accessors is
