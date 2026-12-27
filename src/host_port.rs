@@ -7,8 +7,8 @@ use core::str::FromStr;
 
 use crate::address::{append_address, judged_str};
 use crate::error::{BuildError, at, code_enum};
-use crate::host::{self, Host, HostParts, HostReason, Read, append_host, judge_name};
-use crate::host_name::{Forms, HostName};
+use crate::host::{self, Host, HostParts, HostReason, Read, append_host, host_of, judge_name};
+use crate::host_name::Forms;
 use crate::sink::Sink;
 use crate::text::Stack;
 
@@ -475,18 +475,21 @@ impl HostPortFormat {
     pub fn read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<HostPort, HostPortParserError> {
         let mut forms = Forms::new();
         let (host, _, port) = self.judge(text.as_ref(), &mut forms).map_err(Self::error)?;
-        let host = match host {
-            Read::Name => Host::Name(HostName::from_forms(&forms)),
-            Read::Ipv4(address) => Host::Ipv4(address),
-            Read::Ipv6(address) => Host::Ipv6(address),
-        };
-        Ok(HostPort { host, port })
+        Ok(HostPort {
+            host: host_of(host, &forms),
+            port,
+        })
     }
 
-    /// What [`read`](Self::read) answers, or `None` where it refuses.
+    /// What [`read`](Self::read) answers, or `None` where it refuses. It makes no error.
     #[must_use]
     pub fn try_read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Option<HostPort> {
-        self.read(text).ok()
+        let mut forms = Forms::new();
+        let (host, _, port) = self.judge(text.as_ref(), &mut forms).ok()?;
+        Some(HostPort {
+            host: host_of(host, &forms),
+            port,
+        })
     }
 
     /// Reads the text and answers it as it was given, borrowed: a text that
@@ -507,7 +510,9 @@ impl HostPortFormat {
     /// What [`read_str`](Self::read_str) answers, or `None` where it refuses.
     #[must_use]
     pub fn try_read_str<'t, T: AsRef<[u8]> + ?Sized>(&self, text: &'t T) -> Option<&'t str> {
-        self.read_str(text).ok()
+        let text = text.as_ref();
+        self.judge(text, &mut Forms::new()).ok()?;
+        Some(judged_str(text))
     }
 
     /// Reads the text and answers what the caller's function makes of the host's
@@ -536,7 +541,10 @@ impl HostPortFormat {
         text: &'t T,
         value: impl FnOnce(HostParts<'t>, Option<u16>) -> V,
     ) -> Option<V> {
-        self.read_value(text, value).ok()
+        let text = text.as_ref();
+        let mut forms = Forms::new();
+        let (host, host_to, port) = self.judge(text, &mut forms).ok()?;
+        Some(value(HostParts::of(&host, &text[..host_to], &forms), port))
     }
 
     /// Whether [`read`](Self::read) reads the text. It makes no error and allocates nothing.
@@ -565,10 +573,13 @@ impl HostPortFormat {
         Ok(())
     }
 
-    /// Appends the host and port of these parts, as [`write`](Self::write) appends it, so that
-    /// what [`read_value`](Self::read_value) hands goes both ways. A name's text is judged as a
-    /// host name and appended as given; its `idn` is not read, and the options judge what the text
-    /// says.
+    /// Appends the host and port of these parts, so that what [`read_value`](Self::read_value)
+    /// hands goes both ways: the text appended reads back to an equal host and port. An address
+    /// and the port are spelled as [`write`](Self::write) spells them. A name's text is judged as a
+    /// host name and appended as given, and not in the U-label form that `write` appends:
+    /// `Example.COM` and port 80 are appended as `Example.COM:80`, where `write` of the host and
+    /// port read from it appends `example.com:80`. Its `idn` is not read, and the options judge
+    /// what the text says.
     ///
     /// # Errors
     ///

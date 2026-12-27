@@ -315,6 +315,15 @@ impl<'t> HostParts<'t> {
     }
 }
 
+/// The host a text was read as, its name kept from `forms`.
+pub(crate) fn host_of(read: Read, forms: &Forms) -> Host {
+    match read {
+        Read::Name => Host::Name(HostName::from_forms(forms)),
+        Read::Ipv4(address) => Host::Ipv4(address),
+        Read::Ipv6(address) => Host::Ipv6(address),
+    }
+}
+
 /// Appends a host's text: a name's U-label form, or an address's one spelling, with brackets
 /// about an IPv6 address where `bracketed`.
 pub(crate) fn append_host<S: Sink>(sink: &mut S, host: &Host, bracketed: bool) {
@@ -388,17 +397,16 @@ impl HostFormat {
     /// The text is no host, with the [`HostReason`] and its index.
     pub fn read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<Host, HostError> {
         let mut forms = Forms::new();
-        Ok(match Self::judge(text.as_ref(), &mut forms)? {
-            Read::Name => Host::Name(HostName::from_forms(&forms)),
-            Read::Ipv4(address) => Host::Ipv4(address),
-            Read::Ipv6(address) => Host::Ipv6(address),
-        })
+        let read = Self::judge(text.as_ref(), &mut forms)?;
+        Ok(host_of(read, &forms))
     }
 
-    /// What [`read`](Self::read) answers, or `None` where it refuses.
+    /// What [`read`](Self::read) answers, or `None` where it refuses. It makes no error.
     #[must_use]
     pub fn try_read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Option<Host> {
-        self.read(text).ok()
+        let mut forms = Forms::new();
+        let read = scan(text.as_ref(), &mut forms).ok()?;
+        Some(host_of(read, &forms))
     }
 
     /// Reads the text and answers it as it was given, borrowed: a text that
@@ -416,7 +424,9 @@ impl HostFormat {
     /// What [`read_str`](Self::read_str) answers, or `None` where it refuses.
     #[must_use]
     pub fn try_read_str<'t, T: AsRef<[u8]> + ?Sized>(&self, text: &'t T) -> Option<&'t str> {
-        self.read_str(text).ok()
+        let text = text.as_ref();
+        scan(text, &mut Forms::new()).ok()?;
+        Some(judged_str(text))
     }
 
     /// Reads the text and answers what the caller's function makes of the host's
@@ -444,13 +454,16 @@ impl HostFormat {
         text: &'t T,
         value: impl FnOnce(HostParts<'t>) -> V,
     ) -> Option<V> {
-        self.read_value(text, value).ok()
+        let text = text.as_ref();
+        let mut forms = Forms::new();
+        let read = scan(text, &mut forms).ok()?;
+        Some(value(HostParts::of(&read, text, &forms)))
     }
 
     /// Whether [`read`](Self::read) reads the text. It makes no error and allocates nothing.
     #[must_use]
     pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
-        Self::judge(text.as_ref(), &mut Forms::new()).is_ok()
+        scan(text.as_ref(), &mut Forms::new()).is_ok()
     }
 
     /// Appends the host as `Display` spells it: a name's U-label form, a dotted quad, or an IPv6
@@ -466,9 +479,12 @@ impl HostFormat {
         Ok(())
     }
 
-    /// Appends the host of these parts, as [`write`](Self::write) appends it, so that what
-    /// [`read_value`](Self::read_value) hands goes both ways. A name's text is judged as a host
-    /// name and appended as given; its `idn` is not read.
+    /// Appends the host of these parts, so that what [`read_value`](Self::read_value) hands goes
+    /// both ways: the text appended reads back to an equal host. An address is spelled as
+    /// [`write`](Self::write) spells it. A name's text is judged as a host name and appended as
+    /// given, as [`write_str`](Self::write_str) appends a text, and not in the U-label form that
+    /// `write` appends: `Example.COM` is appended as `Example.COM`, where `write` of the host read
+    /// from it appends `example.com`. Its `idn` is not read.
     ///
     /// # Errors
     ///

@@ -441,6 +441,12 @@ impl FromStr for HostName {
     }
 }
 
+/// Why a text is refused, before the error is made.
+enum Judged {
+    Syntax(Fault),
+    AllowIdn,
+}
+
 /// Reads and writes a host name, under one option that decides whether a name beyond ASCII is
 /// admitted: one value for both directions.
 ///
@@ -498,17 +504,26 @@ impl HostNameFormat {
         self.allow_idn
     }
 
-    /// Judges the text, writing the name's two forms into `forms`.
-    fn judge(&self, t: &[u8], forms: &mut Forms) -> Result<(), HostNameParserError> {
-        scan(t, forms).map_err(|(reason, index)| HostNameParserError::Syntax { reason, index })?;
+    /// Judges the text, writing the name's two forms into `forms`. The refusal is told as a
+    /// [`Judged`] so that a quiet read and a check make no error.
+    fn judge(&self, t: &[u8], forms: &mut Forms) -> Result<(), Judged> {
+        scan(t, forms).map_err(Judged::Syntax)?;
         self.held(forms.internationalized)
     }
 
-    fn held(&self, internationalized: bool) -> Result<(), HostNameParserError> {
-        if internationalized && !self.allow_idn {
-            return Err(HostNameParserError::Constraint {
+    /// The read's error of a text refused.
+    fn error(judged: Judged) -> HostNameParserError {
+        match judged {
+            Judged::Syntax((reason, index)) => HostNameParserError::Syntax { reason, index },
+            Judged::AllowIdn => HostNameParserError::Constraint {
                 constraint: HostNameConstraint::AllowIdn,
-            });
+            },
+        }
+    }
+
+    fn held(&self, internationalized: bool) -> Result<(), Judged> {
+        if internationalized && !self.allow_idn {
+            return Err(Judged::AllowIdn);
         }
         Ok(())
     }
@@ -524,14 +539,16 @@ impl HostNameFormat {
     /// label or the name it names, or it is one that the option refuses.
     pub fn read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<HostName, HostNameParserError> {
         let mut forms = Forms::new();
-        self.judge(text.as_ref(), &mut forms)?;
+        self.judge(text.as_ref(), &mut forms).map_err(Self::error)?;
         Ok(HostName::from_forms(&forms))
     }
 
-    /// What [`read`](Self::read) answers, or `None` where it refuses.
+    /// What [`read`](Self::read) answers, or `None` where it refuses. It makes no error.
     #[must_use]
     pub fn try_read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Option<HostName> {
-        self.read(text).ok()
+        let mut forms = Forms::new();
+        self.judge(text.as_ref(), &mut forms).ok()?;
+        Some(HostName::from_forms(&forms))
     }
 
     /// Reads the text and answers it as it was given, borrowed: a text that
@@ -545,14 +562,16 @@ impl HostNameFormat {
         text: &'t T,
     ) -> Result<&'t str, HostNameParserError> {
         let text = text.as_ref();
-        self.judge(text, &mut Forms::new())?;
+        self.judge(text, &mut Forms::new()).map_err(Self::error)?;
         Ok(judged_str(text))
     }
 
     /// What [`read_str`](Self::read_str) answers, or `None` where it refuses.
     #[must_use]
     pub fn try_read_str<'t, T: AsRef<[u8]> + ?Sized>(&self, text: &'t T) -> Option<&'t str> {
-        self.read_str(text).ok()
+        let text = text.as_ref();
+        self.judge(text, &mut Forms::new()).ok()?;
+        Some(judged_str(text))
     }
 
     /// Reads the text and answers what the caller's function makes of the text as given and
@@ -570,7 +589,7 @@ impl HostNameFormat {
     ) -> Result<V, HostNameParserError> {
         let text = text.as_ref();
         let mut forms = Forms::new();
-        self.judge(text, &mut forms)?;
+        self.judge(text, &mut forms).map_err(Self::error)?;
         Ok(value(judged_str(text), forms.internationalized))
     }
 
@@ -581,7 +600,10 @@ impl HostNameFormat {
         text: &'t T,
         value: impl FnOnce(&'t str, bool) -> V,
     ) -> Option<V> {
-        self.read_value(text, value).ok()
+        let text = text.as_ref();
+        let mut forms = Forms::new();
+        self.judge(text, &mut forms).ok()?;
+        Some(value(judged_str(text), forms.internationalized))
     }
 
     /// Whether [`read`](Self::read) reads the text. It makes no error and allocates nothing.
@@ -598,7 +620,8 @@ impl HostNameFormat {
     /// The option refuses the name, as a read of it refuses it:
     /// [`HostNameParserError::Constraint`]. Nothing is appended.
     pub fn write<S: Sink>(&self, sink: &mut S, name: &HostName) -> Result<(), HostNameParserError> {
-        self.held(name.is_internationalized())?;
+        self.held(name.is_internationalized())
+            .map_err(Self::error)?;
         sink.append(name.unicode());
         Ok(())
     }
@@ -611,7 +634,8 @@ impl HostNameFormat {
     ///
     /// Those of [`read`](Self::read) of the text. Nothing is appended.
     pub fn write_str<S: Sink>(&self, sink: &mut S, text: &str) -> Result<(), HostNameParserError> {
-        self.judge(text.as_bytes(), &mut Forms::new())?;
+        self.judge(text.as_bytes(), &mut Forms::new())
+            .map_err(Self::error)?;
         sink.append(text);
         Ok(())
     }
