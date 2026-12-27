@@ -8,16 +8,17 @@ use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::str::FromStr;
 
 use ltr8_internet::{
-    AddressConstraint, AddressParserError, AddressReason, BuildError, EuiError, EuiReason,
-    ExpansionError, ExpansionReason, Host, HostError, HostKind, HostName, HostNameConstraint,
-    HostNameParser, HostNameParserBuilder, HostNameParserError, HostNameReason, HostPort,
-    HostPortConstraint, HostPortParser, HostPortParserBuilder, HostPortParserError, HostPortReason,
-    HostReason, IdnaProperty, Ipv4AddressParser, Ipv4AddressParserBuilder, Ipv4Network,
-    Ipv4NetworkParser, Ipv4NetworkParserBuilder, Ipv6AddressParser, Ipv6AddressParserBuilder,
-    Ipv6Network, Ipv6NetworkParser, Ipv6NetworkParserBuilder, Iri, IriConstraint, IriParser,
-    IriParserBuilder, IriParserError, IriReason, Mailbox, MailboxConstraint, MailboxParser,
-    MailboxParserBuilder, MailboxParserError, MailboxReason, NetworkConstraint, NetworkParserError,
-    NetworkReason, PrefixLengthError, PunycodeError, PunycodeReason, UriTemplate,
+    AddressConstraint, AddressParserError, AddressReason, BuildError, EuiError, EuiFormat,
+    EuiFormatBuilder, EuiReason, EuiWidth, ExpansionError, ExpansionReason, Host, HostError,
+    HostKind, HostName, HostNameConstraint, HostNameParser, HostNameParserBuilder,
+    HostNameParserError, HostNameReason, HostPort, HostPortConstraint, HostPortParser,
+    HostPortParserBuilder, HostPortParserError, HostPortReason, HostReason, IdnaProperty,
+    Ipv4AddressFormat, Ipv4AddressFormatBuilder, Ipv4Network, Ipv4NetworkFormat,
+    Ipv4NetworkFormatBuilder, Ipv6AddressFormat, Ipv6AddressFormatBuilder, Ipv6Network,
+    Ipv6NetworkFormat, Ipv6NetworkFormatBuilder, Iri, IriConstraint, IriParser, IriParserBuilder,
+    IriParserError, IriReason, Mailbox, MailboxConstraint, MailboxParser, MailboxParserBuilder,
+    MailboxParserError, MailboxReason, NetworkConstraint, NetworkParserError, NetworkReason,
+    PrefixLengthError, PunycodeError, PunycodeReason, UnwritableReason, UriTemplate,
     UriTemplateConstraint, UriTemplateParser, UriTemplateParserBuilder, UriTemplateParserError,
     UriTemplateReason, Value, Variables,
 };
@@ -46,14 +47,18 @@ fn the_types_are_send_sync_unwind_safe_and_debug() {
     everywhere::<Value>();
     everywhere::<Ipv4Network>();
     everywhere::<Ipv6Network>();
-    everywhere::<Ipv4AddressParser>();
-    everywhere::<Ipv6AddressParser>();
-    everywhere::<Ipv4AddressParserBuilder>();
-    everywhere::<Ipv6AddressParserBuilder>();
-    everywhere::<Ipv4NetworkParser>();
-    everywhere::<Ipv6NetworkParser>();
-    everywhere::<Ipv4NetworkParserBuilder>();
-    everywhere::<Ipv6NetworkParserBuilder>();
+    everywhere::<Ipv4AddressFormat>();
+    everywhere::<Ipv6AddressFormat>();
+    everywhere::<Ipv4AddressFormatBuilder>();
+    everywhere::<Ipv6AddressFormatBuilder>();
+    everywhere::<Ipv4NetworkFormat>();
+    everywhere::<Ipv6NetworkFormat>();
+    everywhere::<Ipv4NetworkFormatBuilder>();
+    everywhere::<Ipv6NetworkFormatBuilder>();
+    everywhere::<EuiFormat>();
+    everywhere::<EuiFormatBuilder>();
+    everywhere::<EuiWidth>();
+    everywhere::<UnwritableReason>();
     everywhere::<BuildError>();
     everywhere::<PrefixLengthError>();
     everywhere::<IdnaProperty>();
@@ -72,6 +77,8 @@ fn every_refusal_and_reason_is_copy_eq_and_hash() {
     copy_eq_hash::<NetworkConstraint>();
     copy_eq_hash::<EuiError>();
     copy_eq_hash::<EuiReason>();
+    copy_eq_hash::<EuiWidth>();
+    copy_eq_hash::<UnwritableReason>();
     copy_eq_hash::<HostNameParserError>();
     copy_eq_hash::<HostNameReason>();
     copy_eq_hash::<HostNameConstraint>();
@@ -101,6 +108,8 @@ fn every_refusal_and_reason_is_copy_eq_and_hash() {
 
 #[test]
 fn a_parser_that_holds_no_list_is_copy_and_one_that_holds_one_is_clone() {
+    copy_eq_hash::<EuiFormat>();
+    copy_eq_hash::<EuiFormatBuilder>();
     copy_eq_hash::<HostNameParser>();
     copy_eq_hash::<HostPortParser>();
     copy_eq_hash::<MailboxParser>();
@@ -111,10 +120,10 @@ fn a_parser_that_holds_no_list_is_copy_and_one_that_holds_one_is_clone() {
     copy_eq_hash::<UriTemplateParserBuilder>();
     fn clone_eq_hash<T: Clone + Eq + Hash>() {}
     clone_eq_hash::<IriParser>();
-    clone_eq_hash::<Ipv4AddressParser>();
-    clone_eq_hash::<Ipv6AddressParser>();
-    clone_eq_hash::<Ipv4NetworkParser>();
-    clone_eq_hash::<Ipv6NetworkParser>();
+    clone_eq_hash::<Ipv4AddressFormat>();
+    clone_eq_hash::<Ipv6AddressFormat>();
+    clone_eq_hash::<Ipv4NetworkFormat>();
+    clone_eq_hash::<Ipv6NetworkFormat>();
     // A network is a value of two numbers.
     copy_eq_hash::<Ipv4Network>();
     copy_eq_hash::<Ipv6Network>();
@@ -169,14 +178,26 @@ fn a_read_gives_the_value_or_the_error_itself() {
     let _: Result<Iri, IriParserError> = Iri::parse_uri("a");
     let _: Result<Iri, IriParserError> = Iri::parse_iri("a");
     let _: Result<UriTemplate, UriTemplateParserError> = UriTemplate::parse("a");
-    let _: Result<std::net::Ipv4Addr, AddressParserError> = ltr8_internet::parse_ipv4("1.2.3.4");
-    let _: Result<std::net::Ipv6Addr, AddressParserError> = ltr8_internet::parse_ipv6("::");
+    let _: Result<std::net::Ipv4Addr, AddressParserError> =
+        Ipv4AddressFormat::STANDARD.read("1.2.3.4");
+    let _: Result<std::net::Ipv6Addr, AddressParserError> = Ipv6AddressFormat::STANDARD.read("::");
     let _: Result<Ipv4Network, NetworkParserError> = Ipv4Network::parse("1.2.3.4/32");
-    let _: Result<[u8; 6], EuiError> = ltr8_internet::parse_eui48("00-00-00-00-00-00");
-    let _: Result<[u8; 8], EuiError> = ltr8_internet::parse_eui64("00-00-00-00-00-00-00-00");
+    let _: Result<Ipv4Network, NetworkParserError> = Ipv4NetworkFormat::STANDARD.read("1.2.3.4/32");
+    let _: Result<Ipv6Network, NetworkParserError> = Ipv6NetworkFormat::STANDARD.read("::/0");
+    let _: Result<u64, EuiError> = EuiFormat::STANDARD.read("00-00-00-00-00-00");
+    let _: Result<Vec<u8>, EuiError> = EuiFormat::STANDARD.read_bytes("00-00-00-00-00-00");
+    let _: Result<&str, EuiError> = EuiFormat::STANDARD.read_str("00-00-00-00-00-00");
+    let _: Option<u64> = EuiFormat::STANDARD.try_read("00-00-00-00-00-00");
     let _: Result<String, PunycodeError> = ltr8_internet::decode_punycode("a-");
     let _: Result<String, PunycodeError> = ltr8_internet::encode_punycode("a");
-    let _: Result<Ipv4NetworkParser, BuildError> = Ipv4NetworkParser::builder().build();
+    let _: Result<Ipv4NetworkFormat, BuildError> = Ipv4NetworkFormat::builder().build();
+    let _: Result<EuiFormat, BuildError> = EuiFormat::builder().build();
+    let _: bool = Ipv4AddressFormat::STANDARD.is_valid("1.2.3.4");
+    let _: Result<(), AddressParserError> =
+        Ipv4AddressFormat::STANDARD.write(&mut String::new(), std::net::Ipv4Addr::LOCALHOST);
+    let _: Result<(), NetworkParserError> =
+        Ipv6NetworkFormat::STANDARD.write_parts(&mut Vec::new(), 0, 0);
+    let _: Result<(), EuiError> = EuiFormat::STANDARD.write_bytes(&mut Vec::new(), &[0; 6]);
     let _: bool = HostName::is_valid("a");
     let _: bool = Iri::is_uri("a");
     let _: bool = HostNameParser::ANY.is_valid(b"a");
@@ -219,6 +240,14 @@ fn a_parser_of_no_list_is_a_constant() {
     const PORT: HostPortParser = HostPortParser::ANY;
     const MAILBOX: MailboxParser = MailboxParser::ANY;
     const TEMPLATE: UriTemplateParser = UriTemplateParser::ANY;
+    const ADDRESS: Ipv4AddressFormat = Ipv4AddressFormat::STANDARD;
+    const NETWORK: Ipv6NetworkFormat = Ipv6NetworkFormat::STANDARD;
+    const EUI: EuiFormat = match EuiFormat::builder().width(EuiWidth::Eui64).build() {
+        Ok(format) => format,
+        Err(_) => panic!("a width that makes a format"),
+    };
+    assert!(ADDRESS.is_valid("1.2.3.4") && NETWORK.is_valid("::/0"));
+    assert!(EUI.is_valid("00-00-00-00-00-00-00-00"));
     assert!(
         HOST.is_valid("a")
             && PORT.is_valid("a")
@@ -355,6 +384,7 @@ fn the_library_forbids_unsafe_code_by_its_own_line() {
         include_str!("../src/mailbox.rs"),
         include_str!("../src/network.rs"),
         include_str!("../src/punycode.rs"),
+        include_str!("../src/sink.rs"),
         include_str!("../src/template.rs"),
     ] {
         let code = file

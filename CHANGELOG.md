@@ -3,6 +3,59 @@
 What each version of `ltr8-internet` changed. Its `MAJOR.MINOR` is the project's, the same in every
 port; its patch is this port's own.
 
+## Unreleased
+
+The address, network and EUI parsers are replaced by formats, each one value that reads a text and
+writes a value under the same options (Refs ltr8-io/ltr8-io-standards#99). The host name, host,
+host and port, mailbox, reference, template and Punycode reads are unchanged. Each break below is
+against 1.0.0.
+
+Removed:
+
+- `parse_ipv4`, `parse_ipv6`, `is_ipv4` and `is_ipv6`.
+- `Ipv4AddressParser`, `Ipv6AddressParser`, `Ipv4NetworkParser` and `Ipv6NetworkParser`, their
+  builders, their `ANY`, `parse`, `is_valid` and `violation`.
+- `parse_eui48`, `parse_eui64`, `is_eui48`, `is_eui64`, `eui48_text` and `eui64_text`.
+- `NetworkConstraint::ZeroHostBits`, which is now the variant `NetworkParserError::HostBits`.
+
+Added:
+
+- `Ipv4AddressFormat` and `Ipv6AddressFormat`, of the options `within` and `excluding`;
+  `Ipv4NetworkFormat` and `Ipv6NetworkFormat`, of `min_prefix`, `max_prefix`, `within` and
+  `excluding`, which read and write a network with no host bit set; and `EuiFormat`, of `width`,
+  an `EuiWidth` of `Eui48` (the default) or `Eui64`. Each has `STANDARD`, the format of no option,
+  which is its `Default`, and `builder()`, whose `build()` answers a `BuildError` for options that
+  admit nothing. `EuiFormat::new(width)` is `const`. The accessors answer the options in force,
+  `min_prefix()` 0 and `max_prefix()` the width where unset, and a list as the format holds it; a
+  format built again from them is equal.
+- The reads `read`, of the value; `read_str`, the text as given and borrowed; and `read_value`,
+  which hands the value's parts to a function: an address's bits, a network's bits and prefix
+  length, and an EUI's number. `try_read`, `try_read_str` and `try_read_value` answer `None` and
+  make no error, and `is_valid` answers whether. An EUI is read as a `u64` by `read` and as octets
+  by `read_bytes` and `try_read_bytes`. Each takes a `str` or octets, and a range is a slice.
+- The writes `write`, of a value, `write_parts`, of its parts (`write_bytes` of an EUI's octets),
+  and `write_str`, of a text as given, into a `String` or a `Vec<u8>`, with `is_writable`,
+  `is_writable_parts` (`is_writable_bytes`) and `is_writable_str`. A write refuses what the
+  format's read refuses, with the same error, and a refused write appends nothing. `Sink` is the
+  sealed trait of the two sinks.
+- `NetworkParserError::HostBits`, `NetworkParserError::Bound { constraint, bound }`, and
+  `Unwritable { reason }` of `NetworkParserError` and `EuiError`, with `UnwritableReason`:
+  `EuiWidth`, a number past the format's width or octets of another length, and `PrefixLength`, a
+  prefix length past the address's width.
+
+Changed:
+
+- A network's `min_prefix` and `max_prefix` refusals are `NetworkParserError::Bound { constraint,
+  bound }`, with the option's figure as data, and were `Constraint { constraint }`. A network with
+  a host bit set is refused as `HostBits`, and was `Constraint { constraint: ZeroHostBits }`. The
+  order of the judgements is the same: host bits, `min_prefix`, `max_prefix`, `within`,
+  `excluding`. Every text is read as before.
+- An EUI is a `u64` or octets of a `Vec<u8>`, and was a `[u8; 6]` or a `[u8; 8]`.
+- `Ipv4Network::parse`, `Ipv6Network::parse`, `is_valid` and `FromStr` stay, and admit host bits
+  as they did.
+- The hub's suite is pinned at a1d0e1defc3df433776e1d97202ff85a6615c07b, whose cases are those of
+  the commit before.
+
 ## 1.0.0 - 2026-12-17
 
 The first release (ltr8-io/ltr8-internet#35). It reads the network identifiers of the hub's

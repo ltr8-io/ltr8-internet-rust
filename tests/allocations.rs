@@ -7,8 +7,9 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use ltr8_internet::{
-    HostName, HostPort, Ipv4Network, Ipv6Network, Iri, Mailbox, UriTemplate, Value,
-    decode_punycode, encode_punycode, eui48_text, parse_eui48, parse_ipv4, parse_ipv6,
+    EuiFormat, HostName, HostPort, Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat,
+    Ipv6AddressFormat, Ipv6Network, Ipv6NetworkFormat, Iri, Mailbox, UriTemplate, Value,
+    decode_punycode, encode_punycode,
 };
 
 thread_local! {
@@ -124,12 +125,26 @@ fn a_kept_text_is_one_allocation_of_exactly_its_size() {
 /// text is of a format, and so does a refusal.
 #[test]
 fn what_is_held_in_the_value_or_only_asked_allocates_nothing() {
+    let within = Ipv4AddressFormat::builder()
+        .within(&[Ipv4Network::parse("10.0.0.0/8").unwrap()])
+        .build()
+        .unwrap();
     let (_, count) = counted(|| {
-        let _ = parse_ipv4("1.2.3.4").unwrap();
-        let _ = parse_ipv6("2001:db8::1").unwrap();
+        let _ = Ipv4AddressFormat::STANDARD.read("1.2.3.4").unwrap();
+        let _ = Ipv6AddressFormat::STANDARD.read("2001:db8::1").unwrap();
         let _ = Ipv4Network::parse("10.0.0.0/8").unwrap();
         let _ = Ipv6Network::parse("::/0").unwrap();
-        let _ = parse_eui48("00-00-00-00-00-00").unwrap();
+        let _ = Ipv4NetworkFormat::STANDARD.read("10.0.0.0/8").unwrap();
+        let _ = Ipv6NetworkFormat::STANDARD.read_value("::/0", |bits, length| (bits, length));
+        let _ = EuiFormat::STANDARD.read("00-00-00-00-00-00").unwrap();
+        let _ = EuiFormat::STANDARD.read_str("00-00-00-00-00-00").unwrap();
+        assert!(within.read("10.1.2.3").is_ok());
+        assert!(within.read("11.1.2.3").is_err());
+        assert!(!within.is_writable(std::net::Ipv4Addr::LOCALHOST));
+        assert!(Ipv4NetworkFormat::STANDARD.read("10.0.0.1/8").is_err());
+        assert!(!Ipv4NetworkFormat::STANDARD.is_writable_parts(0, 33));
+        assert!(!EuiFormat::STANDARD.is_writable(u64::MAX));
+        assert!(EuiFormat::STANDARD.try_read_bytes("00").is_none());
     });
     assert_eq!(count, (0, 0, 0));
     let texts = [
@@ -186,8 +201,9 @@ fn what_is_held_in_the_value_or_only_asked_allocates_nothing() {
             assert!(HostPort::parse(text).is_err(), "{text}");
         }
         assert!(decode_punycode("\u{e9}").is_err());
-        assert!(parse_ipv4("1.2.3").is_err());
-        assert!(parse_eui48("00").is_err());
+        assert!(Ipv4AddressFormat::STANDARD.read("1.2.3").is_err());
+        assert!(EuiFormat::STANDARD.read("00").is_err());
+        assert!(EuiFormat::STANDARD.read_bytes("00").is_err());
     });
     assert_eq!(count, (0, 0, 0));
 }
@@ -224,10 +240,34 @@ fn a_text_that_is_written_is_kept_at_its_size() {
     let _ = count;
     let (_, count) = counted(|| template.expand(|_| None).unwrap());
     assert_eq!(count, (0, 0, 0));
-    // The text of a network, an EUI and an Punycode label, each made at its size.
-    let (text, count) = counted(|| eui48_text(&[0, 0, 0x5e, 0, 0x53, 0]));
-    assert_eq!(text.len(), 17);
+    // A write of an address, a network and an EUI reserves what it appends, once, and a sink of
+    // room enough takes it with no allocation; their octets are made at their size.
+    let (text, count) = counted(|| {
+        let mut text = String::new();
+        EuiFormat::STANDARD.write(&mut text, 0x5E00_5300).unwrap();
+        text
+    });
+    assert_eq!(text, "00-00-5E-00-53-00");
     assert_eq!(count, (1, 0, 17));
+    let mut room = String::with_capacity(128);
+    let (_, count) = counted(|| {
+        EuiFormat::STANDARD.write(&mut room, 0).unwrap();
+        Ipv4AddressFormat::STANDARD
+            .write(&mut room, std::net::Ipv4Addr::BROADCAST)
+            .unwrap();
+        Ipv6NetworkFormat::STANDARD
+            .write_parts(&mut room, u128::MAX, 128)
+            .unwrap();
+        assert!(EuiFormat::STANDARD.write(&mut room, u64::MAX).is_err());
+    });
+    assert_eq!(count, (0, 0, 0));
+    assert_eq!(
+        room,
+        "00-00-00-00-00-00255.255.255.255ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff/128"
+    );
+    let (octets, count) = counted(|| EuiFormat::STANDARD.read_bytes("00-00-5E-00-53-00"));
+    assert_eq!(octets.unwrap(), [0, 0, 0x5E, 0, 0x53, 0]);
+    assert_eq!(count, (1, 0, 6));
     let (text, count) = counted(|| encode_punycode("\u{644}\u{64a}\u{647}"));
     let text = text.unwrap();
     assert_eq!(text.capacity(), text.len());

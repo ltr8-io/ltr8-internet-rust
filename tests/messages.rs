@@ -4,11 +4,12 @@ use std::collections::BTreeSet;
 use std::error::Error;
 
 use ltr8_internet::{
-    AddressConstraint, AddressReason, ExpansionReason, HostName, HostNameConstraint,
-    HostNameReason, HostPort, HostPortConstraint, HostReason, Ipv4Network, Iri, IriConstraint,
-    IriReason, Mailbox, MailboxConstraint, MailboxReason, NetworkConstraint, NetworkReason,
-    PunycodeReason, UriTemplate, UriTemplateConstraint, UriTemplateReason, decode_punycode,
-    parse_eui48, parse_ipv4, parse_ipv6,
+    AddressConstraint, AddressReason, EuiFormat, EuiReason, EuiWidth, ExpansionReason, HostName,
+    HostNameConstraint, HostNameReason, HostPort, HostPortConstraint, HostReason,
+    Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat, Ipv6AddressFormat, Ipv6NetworkFormat, Iri,
+    IriConstraint, IriReason, Mailbox, MailboxConstraint, MailboxReason, NetworkConstraint,
+    NetworkReason, PunycodeReason, UnwritableReason, UriTemplate, UriTemplateConstraint,
+    UriTemplateReason, decode_punycode,
 };
 
 /// A marker that no message of the library holds, and that every text below does.
@@ -78,11 +79,20 @@ fn a_refusal_shows_nothing_of_the_text() {
         check!(Iri::parse_uri(text), "URI");
         check!(Iri::parse_iri(text), "IRI");
         check!(UriTemplate::parse(text), "template");
-        check!(parse_ipv4(text), "IPv4");
-        check!(parse_ipv6(text), "IPv6");
+        check!(Ipv4AddressFormat::STANDARD.read(text), "IPv4");
+        check!(Ipv6AddressFormat::STANDARD.read(text), "IPv6");
         check!(Ipv4Network::parse(text), "network");
         check!(ltr8_internet::Ipv6Network::parse(text), "network");
-        check!(parse_eui48(text), "EUI");
+        check!(
+            Ipv4NetworkFormat::STANDARD.read(text),
+            "network with no host bit"
+        );
+        check!(
+            Ipv6NetworkFormat::STANDARD.read(text),
+            "network with no host bit"
+        );
+        check!(EuiFormat::STANDARD.read(text), "EUI");
+        check!(EuiFormat::new(EuiWidth::Eui64).read(text), "EUI-64");
         check!(decode_punycode(text), "Punycode");
         check!(
             ltr8_internet::MailboxParser::builder()
@@ -149,20 +159,60 @@ fn a_refusal_of_ill_formed_octets_shows_nothing_of_them() {
         check!(Iri::parse_iri(text));
         check!(UriTemplate::parse(text));
         check!(decode_punycode(text));
+        check!(Ipv4AddressFormat::STANDARD.read(text));
+        check!(Ipv6NetworkFormat::STANDARD.read(text));
+        check!(EuiFormat::STANDARD.read(text));
     }
-    assert!(shown > 30, "{shown}");
+    assert!(shown > 45, "{shown}");
 }
 
 /// A refusal says its reason and its place in bytes, and the option that it names, in the words
 /// that this test holds, so that a message does not change unseen.
 #[test]
 fn a_refusal_says_its_reason_and_its_place() {
-    let error = parse_ipv4("1.2.3.256").unwrap_err();
+    let error = Ipv4AddressFormat::STANDARD.read("1.2.3.256").unwrap_err();
     assert_eq!(error.to_string(), "a decimal octet above 255, at byte 8");
     assert_eq!(
         format!("{error:?}"),
         "Syntax { reason: OctetAbove255, index: 8 }"
     );
+    let error = Ipv4NetworkFormat::STANDARD.read("10.0.0.1/8").unwrap_err();
+    assert_eq!(error.to_string(), "the network has a host bit set");
+    assert_eq!(format!("{error:?}"), "HostBits");
+    let error = Ipv4NetworkFormat::builder()
+        .min_prefix(16)
+        .build()
+        .unwrap()
+        .read("10.0.0.0/8")
+        .unwrap_err();
+    assert_eq!(error.to_string(), "the min_prefix option refuses it");
+    assert_eq!(
+        format!("{error:?}"),
+        "Bound { constraint: MinPrefix, bound: 16 }"
+    );
+    let error = Ipv4NetworkFormat::STANDARD
+        .write_parts(&mut String::new(), 0, 33)
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "a prefix length above the width of the address"
+    );
+    assert_eq!(format!("{error:?}"), "Unwritable { reason: PrefixLength }");
+    let error = EuiFormat::STANDARD
+        .write(&mut String::new(), 1 << 48)
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "an EUI of another width than the format's"
+    );
+    assert_eq!(format!("{error:?}"), "Unwritable { reason: EuiWidth }");
+    let error = Ipv4AddressFormat::builder()
+        .within(&["10.0.0.0/8".parse().unwrap()])
+        .build()
+        .unwrap()
+        .write(&mut String::new(), std::net::Ipv4Addr::LOCALHOST)
+        .unwrap_err();
+    assert_eq!(error.to_string(), "the within option refuses it");
     let error = HostName::parse("a..b").unwrap_err();
     assert_eq!(error.to_string(), "an empty label, at byte 2");
     let error = HostName::parse(&"a".repeat(254)).unwrap_err();
@@ -249,6 +299,8 @@ fn every_reason_and_every_option_has_a_name_of_its_own() {
         }
     }
     distinct(AddressReason::ALL, AddressReason::code, true);
+    distinct(EuiReason::ALL, EuiReason::code, true);
+    distinct(UnwritableReason::ALL, UnwritableReason::code, true);
     distinct(NetworkReason::ALL, NetworkReason::code, true);
     distinct(HostNameReason::ALL, HostNameReason::code, true);
     distinct(HostReason::ALL, HostReason::code, true);
