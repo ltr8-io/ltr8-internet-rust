@@ -2,12 +2,12 @@
 //! text that only the rule refuses or admits, and the order of the names of a template.
 
 use ltr8_internet::{
-    HostName, HostNameParserError, HostNameReason, PunycodeError, PunycodeReason, UriTemplate,
-    decode_punycode,
+    HostNameFormat, HostNameParserError, HostNameReason, PunycodeError, PunycodeReason,
+    UriTemplateFormat, decode_punycode,
 };
 
 fn refused(text: &str) -> HostNameReason {
-    match HostName::parse(text) {
+    match HostNameFormat::STANDARD.read(text) {
         Err(HostNameParserError::Syntax { reason, .. }) => reason,
         other => panic!("{text:?} gave {other:?}"),
     }
@@ -17,12 +17,24 @@ fn refused(text: &str) -> HostNameReason {
 fn a_zwnj_follows_a_left_or_dual_joining_letter_and_precedes_a_right_or_dual_one() {
     // RFC 5892 appendix A.1 wants a Left_Joining or Dual_Joining letter before the ZWNJ and a
     // Right_Joining or Dual_Joining one after it: BEH is D, ALEF is R.
-    assert!(HostName::parse("\u{628}\u{200c}\u{627}").is_ok());
+    assert!(
+        HostNameFormat::STANDARD
+            .read("\u{628}\u{200c}\u{627}")
+            .is_ok()
+    );
     // HAMZA joins to neither side, so the rule is not met.
     // U+A872 is Left_Joining and U+1820 Dual_Joining.
-    assert!(HostName::parse("\u{a872}\u{200c}\u{1820}").is_ok());
+    assert!(
+        HostNameFormat::STANDARD
+            .read("\u{a872}\u{200c}\u{1820}")
+            .is_ok()
+    );
     // A transparent mark between the ZWNJ and the ALEF is skipped by the context.
-    assert!(HostName::parse("\u{628}\u{200c}\u{64b}\u{627}").is_ok());
+    assert!(
+        HostNameFormat::STANDARD
+            .read("\u{628}\u{200c}\u{64b}\u{627}")
+            .is_ok()
+    );
     assert_eq!(
         refused("\u{628}\u{200c}\u{621}"),
         HostNameReason::CharacterNotPermitted
@@ -44,7 +56,7 @@ fn punycode_digits_that_pass_two_to_the_31st_overflow() {
 #[test]
 fn a_left_to_right_label_in_a_bidi_name_ends_in_a_letter_or_a_number() {
     // RFC 5893 rule 6. The katakana middle dot is allowed after a katakana letter, and is neutral.
-    assert!(HostName::parse("\u{30a2}.\u{5d0}").is_ok());
+    assert!(HostNameFormat::STANDARD.read("\u{30a2}.\u{5d0}").is_ok());
     assert_eq!(
         refused("\u{30a2}\u{30fb}.\u{5d0}"),
         HostNameReason::BidiRule
@@ -72,7 +84,7 @@ fn the_names_of_a_template_are_in_the_order_of_their_first_use_however_many() {
             text.push_str(&format!("{{{}}}", names[at]));
         }
     }
-    let template = UriTemplate::parse(&text).unwrap();
+    let template = UriTemplateFormat::STANDARD.read(&text).unwrap();
     let got: Vec<&str> = template.variables().collect();
     let want: Vec<&str> = names.iter().map(String::as_str).collect();
     assert_eq!(got, want);
@@ -84,6 +96,6 @@ fn the_names_of_a_template_are_in_the_order_of_their_first_use_however_many() {
     for name in names[..40].iter().rev() {
         text.push_str(&format!("{{{name}}}"));
     }
-    let template = UriTemplate::parse(&text).unwrap();
+    let template = UriTemplateFormat::STANDARD.read(&text).unwrap();
     assert_eq!(template.variables().collect::<Vec<_>>(), &want[..40]);
 }

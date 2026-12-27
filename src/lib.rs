@@ -4,20 +4,21 @@
 //!
 //! A text is anything that gives its bytes, a `str` or octets that may be no UTF-8, and an index
 //! counts bytes. Every read judges every octet itself and refuses with a reason and an index, or
-//! with the option that a parser's or a format's options break. A format, of an address, a network
-//! or an EUI, writes too: into a [`String`](alloc::string::String) or a
-//! [`Vec<u8>`](alloc::vec::Vec), what its read would read, and refuses what its read refuses.
+//! with the option that a format's options break. A format writes too: into a
+//! [`String`](alloc::string::String) or a [`Vec<u8>`](alloc::vec::Vec), what its read would read,
+//! and refuses what its read refuses. Punycode is read and written by two functions.
 //!
 //! The crate is `#![no_std]` and needs `alloc`, as ltr8-unicode-units does, which counts a text's
 //! length in code points. A host name is judged by ltr8-unicode-identifier's tables of Unicode, and
 //! the crate carries none of its own.
 //!
 //! ```
-//! use ltr8_internet::{HostName, Ipv6AddressFormat};
+//! use ltr8_internet::{HostNameFormat, Ipv6AddressFormat};
 //!
 //! let address = Ipv6AddressFormat::STANDARD.read("2001:DB8::1")?;
 //! assert_eq!(address.to_string(), "2001:db8::1");
-//! assert_eq!(HostName::parse("B\u{fc}cher.example")?.ascii(), "xn--bcher-kva.example");
+//! let name = HostNameFormat::STANDARD.read("B\u{fc}cher.example")?;
+//! assert_eq!(name.ascii(), "xn--bcher-kva.example");
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
@@ -50,13 +51,13 @@ pub use address::{
 };
 pub use error::{BuildError, UnwritableReason};
 pub use eui::{EuiError, EuiFormat, EuiFormatBuilder, EuiReason, EuiWidth};
-pub use host::{Host, HostError, HostReason};
+pub use host::{Host, HostError, HostFormat, HostParts, HostReason};
 pub use host_name::{
-    HostName, HostNameConstraint, HostNameParser, HostNameParserBuilder, HostNameParserError,
+    HostName, HostNameConstraint, HostNameFormat, HostNameFormatBuilder, HostNameParserError,
     HostNameReason,
 };
 pub use host_port::{
-    HostPort, HostPortConstraint, HostPortParser, HostPortParserBuilder, HostPortParserError,
+    HostPort, HostPortConstraint, HostPortFormat, HostPortFormatBuilder, HostPortParserError,
     HostPortReason,
 };
 pub use idna::{
@@ -64,10 +65,11 @@ pub use idna::{
     idna_has_right_to_left, idna_property, idna_unicode_version,
 };
 pub use iri::{
-    HostKind, Iri, IriConstraint, IriParser, IriParserBuilder, IriParserError, IriReason,
+    HostKind, Iri, IriConstraint, IriFormat, IriFormatBuilder, IriGrammar, IriParserError,
+    IriParts, IriReason,
 };
 pub use mailbox::{
-    Mailbox, MailboxConstraint, MailboxParser, MailboxParserBuilder, MailboxParserError,
+    Mailbox, MailboxConstraint, MailboxFormat, MailboxFormatBuilder, MailboxParserError,
     MailboxReason,
 };
 pub use network::{
@@ -80,8 +82,8 @@ pub use punycode::{
 };
 pub use sink::Sink;
 pub use template::{
-    ExpansionError, ExpansionReason, UriTemplate, UriTemplateConstraint, UriTemplateParser,
-    UriTemplateParserBuilder, UriTemplateParserError, UriTemplateReason, Value, Variables,
+    ExpansionError, ExpansionReason, UriTemplate, UriTemplateConstraint, UriTemplateFormat,
+    UriTemplateFormatBuilder, UriTemplateParserError, UriTemplateReason, Value, Variables,
 };
 
 /// Runs the examples of the README as tests.

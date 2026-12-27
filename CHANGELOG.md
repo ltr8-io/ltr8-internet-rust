@@ -5,10 +5,10 @@ port; its patch is this port's own.
 
 ## Unreleased
 
-The address, network and EUI parsers are replaced by formats, each one value that reads a text and
-writes a value under the same options (Refs ltr8-io/ltr8-io-standards#99). The host name, host,
-host and port, mailbox, reference, template and Punycode reads are unchanged. Each break below is
-against 1.0.0.
+Every parser is replaced by a format, one value that reads a text and writes a value under the
+same options (Refs ltr8-io/ltr8-io-standards#99): of an address, a network and an EUI, and of a
+host name, a host, a host and port, a mailbox, a reference and a URI Template. The Punycode reads
+are unchanged. Each break below is against 1.0.0.
 
 Removed:
 
@@ -17,6 +17,12 @@ Removed:
   builders, their `ANY`, `parse`, `is_valid` and `violation`.
 - `parse_eui48`, `parse_eui64`, `is_eui48`, `is_eui64`, `eui48_text` and `eui64_text`.
 - `NetworkConstraint::ZeroHostBits`, which is now the variant `NetworkParserError::HostBits`.
+- `HostName::parse`, `HostName::is_valid`, `Host::parse`, `Host::is_valid`, `HostPort::parse`,
+  `HostPort::is_valid`, `Mailbox::parse`, `Mailbox::is_valid`, `Iri::parse_uri`, `Iri::parse_iri`,
+  `Iri::is_uri`, `Iri::is_iri`, `UriTemplate::parse` and `UriTemplate::is_valid`.
+- `HostNameParser`, `HostPortParser`, `MailboxParser`, `IriParser` and `UriTemplateParser`, their
+  builders, their `ANY`, `parse`, `is_valid` and `violation`, and `IriParser::URI`, `IriParser::IRI`,
+  `uri_builder` and `iri_builder`.
 
 Added:
 
@@ -38,6 +44,30 @@ Added:
   `is_writable_parts` and `is_writable_str`. A write refuses what the
   format's read refuses, with the same error, and a refused write appends nothing. `Sink` is the
   sealed trait of the two sinks.
+- `HostNameFormat`, of `allow_idn`; `HostFormat`, of no option, which has `STANDARD` and no
+  builder; `HostPortFormat`, of `allow_idn`, `allow_no_port`, `min_port` and `max_port`;
+  `MailboxFormat`, of `allow_dot_atom_domain`, `allow_internationalized`, `min_length` and
+  `max_length`; `IriFormat`, of `grammar`, an `IriGrammar` of `Iri` (the default) or `Uri`,
+  `min_length`, `max_length`, `allow_relative`, `schemes` and `allow_fragment`, with
+  `IriFormat::new(grammar)`; and `UriTemplateFormat`, of `min_length`, `max_length` and
+  `max_level`. Each has `STANDARD`, its `Default`, the reads, the writes and the accessors above;
+  every one but `IriFormat`, which holds a list, is `Copy` and made in a `const`. The accessors
+  answer the options in force: `min_port()` 0 and `max_port()` 65535 where unset, and a length its
+  default, a mailbox's `max_length()` 1,024 in every mode.
+- What a value function is handed: of a host name, its text and whether it holds an A-label or a
+  U-label; of a host, `HostParts`, a name's text and that, or an IPv4 or IPv6 address's bits; of a
+  host and port, those and the port; of a mailbox, its text and the place of its `@`; of a
+  reference, its text and `IriParts`, the range of each part and the host's kind; and of a
+  template, its text and its level. `write_parts` of `HostFormat` and of `HostPortFormat` takes
+  `HostParts` back, and judges a name's text as a host name. A mailbox, a reference and a template
+  have no `write_parts`.
+- A write's spelling: a host name in its U-label form, as `unicode()`; a host as `Display` writes it,
+  an IPv6 address unbracketed; a host and port with an IPv6 address bracketed and the port in its
+  fewest digits; and a mailbox, a reference and a template as their text. Every host is written: an
+  `Ipv6Addr` holds no scope.
+- `HostPortParserError::Bound { constraint, bound }`, `UriTemplateParserError::Bound { constraint,
+  bound }`, and `Length { constraint, count, bound }` of `MailboxParserError`, `IriParserError` and
+  `UriTemplateParserError`, whose `count` is the text's length in code points.
 - `NetworkParserError::HostBits`, `NetworkParserError::Bound { constraint, bound }`, and
   `Unwritable { reason }` of `NetworkParserError` and `EuiError`, with `UnwritableReason`:
   `EuiWidth`, a number past the format's width or octets of another length, and `PrefixLength`, a
@@ -51,6 +81,22 @@ Changed:
   order of the judgements is the same: host bits, `min_prefix`, `max_prefix`, `within`,
   `excluding`. Every text is read as before.
 - An EUI is a `u64` or octets of a `Vec<u8>`, and was a `[u8; 6]` or a `[u8; 8]`.
+- A host and port's `min_port` and `max_port` refusals are `HostPortParserError::Bound {
+  constraint, bound }`, with the option's figure, and were `Constraint { constraint }`. A
+  template's `max_level` refusal is `UriTemplateParserError::Bound { constraint, bound }`, and was
+  `Constraint { constraint, bound: None }`.
+- A length refusal of a mailbox, a reference and a template is `Length { constraint, count, bound }`,
+  with `bound` the figure in force and `count` the text's code points, and was `Constraint {
+  constraint, bound: Some(bound) }`. The `Constraint` variant of `MailboxParserError` and of
+  `UriTemplateParserError` is gone. `IriParserError::Constraint`, of `allow_relative`, `schemes`
+  and `allow_fragment`, carries `scheme_end`, where the scheme ends, in place of `bound`.
+- `min_length` and `max_length` of a mailbox, a reference and a template take a `u64`, and took a
+  `usize`.
+- The reference format of no option reads an IRI. In 1.0.0 `IriParser::uri_builder()` read a URI
+  and `iri_builder()` an IRI, and no builder was the default; a URI is now read by
+  `IriFormat::new(IriGrammar::Uri)` or the builder's `grammar(IriGrammar::Uri)`.
+- `HostName`, `Host`, `HostPort` and `Mailbox`'s `FromStr` read as `STANDARD` does, as they did.
+  Every text is read as before, and refused for the same reason at the same index.
 - `Ipv4Network::parse`, `Ipv6Network::parse`, `is_valid` and `FromStr` stay, and admit host bits
   as they did.
 - The hub's suite is pinned at a1d0e1defc3df433776e1d97202ff85a6615c07b, whose cases are those of

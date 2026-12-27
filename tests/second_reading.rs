@@ -6,9 +6,10 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
 
 use ltr8_internet::{
-    EuiFormat, EuiWidth, Host, HostName, HostNameParserError, HostPort, Ipv4AddressFormat,
-    Ipv4Network, Ipv4NetworkFormat, Ipv6AddressFormat, Ipv6Network, Ipv6NetworkFormat, Iri,
-    Mailbox, UriTemplate, decode_punycode, encode_punycode,
+    EuiFormat, EuiWidth, Host, HostFormat, HostNameFormat, HostNameParserError, HostPortFormat,
+    Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat, Ipv6AddressFormat, Ipv6Network,
+    Ipv6NetworkFormat, IriFormat, IriGrammar, MailboxFormat, UriTemplateFormat, decode_punycode,
+    encode_punycode,
 };
 
 const EUI64: EuiFormat = EuiFormat::new(EuiWidth::Eui64);
@@ -244,14 +245,26 @@ fn a_host_name_is_read_as_its_own_forms() {
     let mut accepted = 0;
     for _ in 0..200_000 {
         let text = random.text(&alphabet, 16);
-        let read = HostName::parse(&text);
-        assert_eq!(HostName::is_valid(&text), read.is_ok(), "{text:?}");
+        let read = HostNameFormat::STANDARD.read(&text);
+        assert_eq!(
+            HostNameFormat::STANDARD.is_valid(&text),
+            read.is_ok(),
+            "{text:?}"
+        );
         match read {
             Ok(name) => {
                 accepted += 1;
                 // Each form reads to the same name, and the name is written as its U-labels.
-                assert_eq!(HostName::parse(name.ascii()).unwrap(), name, "{text:?}");
-                assert_eq!(HostName::parse(name.unicode()).unwrap(), name, "{text:?}");
+                assert_eq!(
+                    HostNameFormat::STANDARD.read(name.ascii()).unwrap(),
+                    name,
+                    "{text:?}"
+                );
+                assert_eq!(
+                    HostNameFormat::STANDARD.read(name.unicode()).unwrap(),
+                    name,
+                    "{text:?}"
+                );
                 assert_eq!(name.to_string(), name.unicode());
                 assert!(name.ascii().is_ascii());
                 assert_eq!(name.is_internationalized(), !name.unicode().is_ascii());
@@ -259,7 +272,7 @@ fn a_host_name_is_read_as_its_own_forms() {
                 assert!(name.ascii().len() <= 253);
                 assert_eq!(name.unicode().to_ascii_lowercase(), name.unicode());
                 // As a host, it is a name unless it is an address, which it is not.
-                if let Ok(Host::Name(host)) = Host::parse(&text) {
+                if let Ok(Host::Name(host)) = HostFormat::STANDARD.read(&text) {
                     assert_eq!(host, name);
                 }
             }
@@ -286,13 +299,13 @@ fn no_read_panics_on_any_octets_and_each_index_is_inside_the_text() {
         let text: Vec<u8> = (0..length)
             .map(|_| bytes[random.below(bytes.len())])
             .collect();
-        let _ = HostName::parse(&text);
-        let _ = Host::parse(&text);
-        let _ = HostPort::parse(&text);
-        let _ = Mailbox::parse(&text);
-        let _ = Iri::parse_uri(&text);
-        let _ = Iri::parse_iri(&text);
-        let _ = UriTemplate::parse(&text);
+        let _ = HostNameFormat::STANDARD.read(&text);
+        let _ = HostFormat::STANDARD.read(&text);
+        let _ = HostPortFormat::STANDARD.read(&text);
+        let _ = MailboxFormat::STANDARD.read(&text);
+        let _ = IriFormat::new(IriGrammar::Uri).read(&text);
+        let _ = IriFormat::STANDARD.read(&text);
+        let _ = UriTemplateFormat::STANDARD.read(&text);
         let _ = decode_punycode(&text);
         let _ = Ipv4AddressFormat::STANDARD.read(&text);
         let _ = Ipv6AddressFormat::STANDARD.read(&text);
@@ -303,14 +316,16 @@ fn no_read_panics_on_any_octets_and_each_index_is_inside_the_text() {
         let _ = EuiFormat::STANDARD.read_u64(&text);
         let _ = EUI64.read(&text);
         // A refusal's index is in the text, and where the text is UTF-8 it is on a boundary.
-        if let Err(ltr8_internet::IriParserError::Syntax { index, .. }) = Iri::parse_iri(&text) {
+        if let Err(ltr8_internet::IriParserError::Syntax { index, .. }) =
+            IriFormat::STANDARD.read(&text)
+        {
             assert!(index <= text.len());
             if let Ok(utf8) = std::str::from_utf8(&text) {
                 on_a_boundary(utf8, index);
             }
         }
         if let Err(ltr8_internet::UriTemplateParserError::Syntax { index, .. }) =
-            UriTemplate::parse(&text)
+            UriTemplateFormat::STANDARD.read(&text)
         {
             assert!(index <= text.len());
             if let Ok(utf8) = std::str::from_utf8(&text) {
@@ -319,17 +334,21 @@ fn no_read_panics_on_any_octets_and_each_index_is_inside_the_text() {
         }
         if let Err(ltr8_internet::MailboxParserError::Syntax {
             index: Some(index), ..
-        }) = Mailbox::parse(&text)
+        }) = MailboxFormat::STANDARD.read(&text)
         {
             assert!(index <= text.len());
         }
         // An octet of no character is refused, never read: no value of a read is made of one.
         if std::str::from_utf8(&text).is_err() {
             assert!(
-                !Iri::is_iri(&text) && !UriTemplate::is_valid(&text) && !HostName::is_valid(&text)
+                !IriFormat::STANDARD.is_valid(&text)
+                    && !UriTemplateFormat::STANDARD.is_valid(&text)
+                    && !HostNameFormat::STANDARD.is_valid(&text)
             );
             assert!(
-                !Mailbox::is_valid(&text) && !HostPort::is_valid(&text) && !Host::is_valid(&text)
+                !MailboxFormat::STANDARD.is_valid(&text)
+                    && !HostPortFormat::STANDARD.is_valid(&text)
+                    && !HostFormat::STANDARD.is_valid(&text)
             );
         }
     }
@@ -347,7 +366,7 @@ fn a_reference_is_its_text_in_its_parts() {
     let mut accepted = 0;
     for _ in 0..200_000 {
         let text = random.text(&alphabet, 12);
-        let Ok(iri) = Iri::parse_iri(&text) else {
+        let Ok(iri) = IriFormat::STANDARD.read(&text) else {
             continue;
         };
         accepted += 1;
@@ -389,7 +408,7 @@ fn a_reference_is_its_text_in_its_parts() {
         assert_eq!(iri.is_relative(), iri.scheme().is_none());
         // A URI is an IRI, and is read as both.
         if text.is_ascii() {
-            assert_eq!(Iri::parse_uri(&text).unwrap(), iri);
+            assert_eq!(IriFormat::new(IriGrammar::Uri).read(&text).unwrap(), iri);
         }
     }
     assert!(accepted > 5_000, "{accepted}");

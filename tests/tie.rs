@@ -7,8 +7,9 @@
 use std::net::Ipv4Addr;
 
 use ltr8_internet::{
-    BuildError, EuiError, EuiFormat, EuiWidth, Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat,
-    NetworkParserError,
+    BuildError, EuiError, EuiFormat, EuiWidth, HostParts, HostPort, HostPortFormat,
+    HostPortParserError, Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat, Iri, IriFormat,
+    IriParserError, NetworkParserError,
 };
 
 /// A caller's error, made at the call from the library's and the text the caller gave.
@@ -221,4 +222,106 @@ fn an_address_and_an_eui_are_bound_by_their_types() {
     assert_eq!(text, "02-00-5E-10-00-00-00-01");
     assert!(write_octets(&mut text, &octets[..6].to_vec()).is_err());
     assert_eq!(text, "02-00-5E-10-00-00-00-01");
+}
+
+/// A caller's own endpoint: a name or an address, as its own text, and a port.
+#[derive(Debug, Clone, PartialEq)]
+enum Endpoint {
+    Name(String, u16),
+    Address(u128, u16),
+}
+
+/// A host and port is bound to the library's type and to a caller's own, by the value function and
+/// the write of parts; a reference to the library's type and to its text, under the facets of a
+/// schema.
+#[test]
+fn a_host_and_port_and_a_reference_are_bound_by_their_types() {
+    let format = HostPortFormat::builder()
+        .allow_no_port(false)
+        .min_port(1)
+        .build()
+        .unwrap();
+    let read: Read<HostPort, HostPortParserError> = Box::new(move |text| {
+        format.read(text).map_err(|error| FieldError {
+            text: Some(text.to_owned()),
+            error,
+        })
+    });
+    let write: Write<HostPort, HostPortParserError> = Box::new(move |sink, host_port| {
+        format
+            .write(sink, host_port)
+            .map_err(|error| FieldError { text: None, error })
+    });
+    let host_port = read("Example.COM:0443").unwrap();
+    let mut text = String::new();
+    write(&mut text, &host_port).unwrap();
+    assert_eq!(text, "example.com:443");
+    let refused = read("example.com").unwrap_err();
+    assert_eq!(refused.text.as_deref(), Some("example.com"));
+    let own: Read<Endpoint, HostPortParserError> = Box::new(move |text| {
+        format
+            .read_value(text, |host, port| {
+                let port = port.unwrap_or_default();
+                match host {
+                    HostParts::Name { text, .. } => Endpoint::Name(text.to_owned(), port),
+                    HostParts::Ipv4(bits) => Endpoint::Address(u128::from(bits), port),
+                    HostParts::Ipv6(bits) => Endpoint::Address(bits, port),
+                    _ => unreachable!("a host of a kind the test does not know"),
+                }
+            })
+            .map_err(|error| FieldError {
+                text: Some(text.to_owned()),
+                error,
+            })
+    });
+    let write_own: Write<Endpoint, HostPortParserError> = Box::new(move |sink, endpoint| {
+        let (host, port) = match endpoint {
+            Endpoint::Name(text, port) => (HostParts::Name { text, idn: false }, *port),
+            Endpoint::Address(bits, port) => (HostParts::Ipv6(*bits), *port),
+        };
+        format
+            .write_parts(sink, host, Some(port))
+            .map_err(|error| FieldError { text: None, error })
+    });
+    assert_eq!(
+        own("[::1]:80").unwrap(),
+        Endpoint::Address(1, 80),
+        "an IPv6 address"
+    );
+    let mut text = String::new();
+    write_own(&mut text, &own("[::1]:080").unwrap()).unwrap();
+    assert_eq!(text, "[::1]:80");
+    let mut text = String::new();
+    let refused = write_own(&mut text, &Endpoint::Name("a b".to_owned(), 80)).unwrap_err();
+    assert!(matches!(refused.error, HostPortParserError::Syntax { .. }));
+    assert!(text.is_empty());
+    let refused = write_own(&mut text, &Endpoint::Name("a".to_owned(), 0)).unwrap_err();
+    assert!(matches!(refused.error, HostPortParserError::Bound { .. }));
+    // A reference of a schema's facets: its schemes and no fragment.
+    let format = IriFormat::builder()
+        .schemes(&["https"])
+        .allow_fragment(false)
+        .build()
+        .unwrap();
+    let reader = format.clone();
+    let read: Read<Iri, IriParserError> = Box::new(move |text| {
+        reader.read(text).map_err(|error| FieldError {
+            text: Some(text.to_owned()),
+            error,
+        })
+    });
+    let write: Write<Iri, IriParserError> = Box::new(move |sink, iri| {
+        format
+            .write(sink, iri)
+            .map_err(|error| FieldError { text: None, error })
+    });
+    let iri = read("https://example.com/a?b").unwrap();
+    let mut text = String::new();
+    write(&mut text, &iri).unwrap();
+    assert_eq!(text, "https://example.com/a?b");
+    assert!(read("http://example.com/").is_err());
+    let other = IriFormat::STANDARD.read("https://example.com/#f").unwrap();
+    let refused = write(&mut text, &other).unwrap_err();
+    assert!(matches!(refused.error, IriParserError::Constraint { .. }));
+    assert_eq!(text, "https://example.com/a?b");
 }

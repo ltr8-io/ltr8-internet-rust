@@ -196,6 +196,22 @@ pub(crate) fn at(f: &mut fmt::Formatter<'_>, index: impl Place) -> fmt::Result {
     }
 }
 
+/// A refused text's length in code points, each ill-formed subpart of UTF-8 one, as a `Length`
+/// error carries it: counted only where that error is made.
+pub(crate) fn count_of(text: &[u8]) -> u64 {
+    u64::try_from(ltr8_unicode_units::code_point_length(text)).unwrap_or(u64::MAX)
+}
+
+/// A length refusal's message: it says code points, and states no figure, which the error holds as
+/// data.
+pub(crate) fn length_message(f: &mut fmt::Formatter<'_>, name: &str) -> fmt::Result {
+    f.write_str(if name == "min_length" {
+        "fewer code points than the min_length option admits"
+    } else {
+        "more code points than the max_length option admits"
+    })
+}
+
 pub(crate) use code_enum;
 pub(crate) use refusal_error;
 

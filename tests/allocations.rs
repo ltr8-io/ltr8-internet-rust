@@ -7,9 +7,9 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use ltr8_internet::{
-    EuiFormat, HostName, HostPort, Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat,
-    Ipv6AddressFormat, Ipv6Network, Ipv6NetworkFormat, Iri, Mailbox, UriTemplate, Value,
-    decode_punycode, encode_punycode,
+    EuiFormat, HostFormat, HostNameFormat, HostParts, HostPortFormat, Ipv4AddressFormat,
+    Ipv4Network, Ipv4NetworkFormat, Ipv6AddressFormat, Ipv6Network, Ipv6NetworkFormat, IriFormat,
+    IriGrammar, MailboxFormat, UriTemplateFormat, Value, decode_punycode, encode_punycode,
 };
 
 thread_local! {
@@ -61,25 +61,25 @@ fn counted<T>(call: impl FnOnce() -> T) -> (T, (usize, usize, usize)) {
 #[test]
 fn a_host_name_is_one_allocation_of_the_size_it_keeps() {
     // `example.com` is kept once, as its ASCII, 11 octets.
-    let (name, count) = counted(|| HostName::parse("Example.COM"));
+    let (name, count) = counted(|| HostNameFormat::STANDARD.read("Example.COM"));
     assert_eq!(name.unwrap().unicode(), "example.com");
     assert_eq!(count, (1, 0, 11));
     // `xn--bcher-kva.example` is 21 octets and `b\u{fc}cher.example` 15.
-    let (name, count) = counted(|| HostName::parse("B\u{fc}cher.example"));
+    let (name, count) = counted(|| HostNameFormat::STANDARD.read("B\u{fc}cher.example"));
     assert_eq!(name.unwrap().ascii(), "xn--bcher-kva.example");
     assert_eq!(count, (1, 0, 21 + 15));
     // The same name given as its A-label is kept in the same size.
-    let (name, count) = counted(|| HostName::parse("xn--bcher-kva.example"));
+    let (name, count) = counted(|| HostNameFormat::STANDARD.read("xn--bcher-kva.example"));
     assert_eq!(name.unwrap().unicode(), "b\u{fc}cher.example");
     assert_eq!(count, (1, 0, 21 + 15));
     // A host and port keeps its host, and its port is held in the value.
-    let (host_port, count) = counted(|| HostPort::parse("B\u{fc}cher.example:80"));
+    let (host_port, count) = counted(|| HostPortFormat::STANDARD.read("B\u{fc}cher.example:80"));
     assert_eq!(host_port.unwrap().port(), Some(80));
     assert_eq!(count, (1, 0, 21 + 15));
     // An address of a host is held in the value, and allocates nothing.
-    let (_, count) = counted(|| HostPort::parse("[2001:db8::1]:80"));
+    let (_, count) = counted(|| HostPortFormat::STANDARD.read("[2001:db8::1]:80"));
     assert_eq!(count, (0, 0, 0));
-    let (_, count) = counted(|| HostPort::parse("192.0.2.1"));
+    let (_, count) = counted(|| HostPortFormat::STANDARD.read("192.0.2.1"));
     assert_eq!(count, (0, 0, 0));
 }
 
@@ -87,28 +87,28 @@ fn a_host_name_is_one_allocation_of_the_size_it_keeps() {
 /// of the text; a template keeps the places of its names beside it, each once.
 #[test]
 fn a_kept_text_is_one_allocation_of_exactly_its_size() {
-    let (mailbox, count) = counted(|| Mailbox::parse("a@example.com"));
+    let (mailbox, count) = counted(|| MailboxFormat::STANDARD.read("a@example.com"));
     assert_eq!(mailbox.unwrap().domain(), "example.com");
     assert_eq!(count, (1, 0, 13));
-    let (iri, count) = counted(|| Iri::parse_uri("http://a/b?c#d"));
+    let (iri, count) = counted(|| IriFormat::new(IriGrammar::Uri).read("http://a/b?c#d"));
     assert_eq!(iri.unwrap().path(), "/b");
     assert_eq!(count, (1, 0, 14));
-    let (iri, count) = counted(|| Iri::parse_iri("//h/\u{e9}"));
+    let (iri, count) = counted(|| IriFormat::STANDARD.read("//h/\u{e9}"));
     assert_eq!(iri.unwrap().host(), Some("h"));
     assert_eq!(count, (1, 0, 6));
     // The text, and no name: no allocation for the places.
-    let (template, count) = counted(|| UriTemplate::parse("x"));
+    let (template, count) = counted(|| UriTemplateFormat::STANDARD.read("x"));
     assert_eq!(template.unwrap().variables().count(), 0);
     assert_eq!(count, (1, 0, 1));
     // The text, 3 octets, and the place of 1 name, of 4 octets. The names are counted in one read
     // and their places recorded in room made for them in the next, which is kept as it is.
-    let (template, count) = counted(|| UriTemplate::parse("{a}"));
+    let (template, count) = counted(|| UriTemplateFormat::STANDARD.read("{a}"));
     assert_eq!(template.unwrap().variables().count(), 1);
     assert_eq!(count, (2, 0, 3 + 4));
     // 9 octets of text; the places of 3 names, of 4 octets each, held while they are ordered, with
     // their order, of 2 octets each; then 2 places are kept, which is the one allocation more, and
     // the repeat is marked in the places and in no list of its own.
-    let (template, count) = counted(|| UriTemplate::parse("{a}{b}{a}"));
+    let (template, count) = counted(|| UriTemplateFormat::STANDARD.read("{a}{b}{a}"));
     assert_eq!(
         template.unwrap().variables().collect::<Vec<_>>(),
         ["a", "b"]
@@ -116,7 +116,7 @@ fn a_kept_text_is_one_allocation_of_exactly_its_size() {
     assert_eq!(count, (4, 0, 9 + 12 + 6 + 8));
     // No repeat keeps the places that were made, which are as many as the names, as they are, and
     // the order is the one allocation that is not kept.
-    let (template, count) = counted(|| UriTemplate::parse("{a}{b}"));
+    let (template, count) = counted(|| UriTemplateFormat::STANDARD.read("{a}{b}"));
     assert_eq!(template.unwrap().variables().count(), 2);
     assert_eq!(count, (3, 0, 6 + 8 + 4));
 }
@@ -163,13 +163,13 @@ fn what_is_held_in_the_value_or_only_asked_allocates_nothing() {
     ];
     let (_, count) = counted(|| {
         for text in texts {
-            let _ = HostName::is_valid(text);
-            let _ = Mailbox::is_valid(text);
-            let _ = Iri::is_uri(text);
-            let _ = Iri::is_iri(text);
-            let _ = UriTemplate::is_valid(text);
-            let _ = HostPort::is_valid(text);
-            let _ = ltr8_internet::Host::is_valid(text);
+            let _ = HostNameFormat::STANDARD.is_valid(text);
+            let _ = MailboxFormat::STANDARD.is_valid(text);
+            let _ = IriFormat::new(IriGrammar::Uri).is_valid(text);
+            let _ = IriFormat::STANDARD.is_valid(text);
+            let _ = UriTemplateFormat::STANDARD.is_valid(text);
+            let _ = HostPortFormat::STANDARD.is_valid(text);
+            let _ = HostFormat::STANDARD.is_valid(text);
         }
     });
     assert_eq!(count, (0, 0, 0));
@@ -185,20 +185,23 @@ fn what_is_held_in_the_value_or_only_asked_allocates_nothing() {
             "-a",
             long.as_str(),
         ] {
-            assert!(HostName::parse(text).is_err(), "{text}");
+            assert!(HostNameFormat::STANDARD.read(text).is_err(), "{text}");
         }
         for text in ["a@@b", "@a", "a@", "a..b@c", "a@-b"] {
-            assert!(Mailbox::parse(text).is_err(), "{text}");
+            assert!(MailboxFormat::STANDARD.read(text).is_err(), "{text}");
         }
         for text in ["http://[::1", "a b", "%zz", "http://h:p"] {
-            assert!(Iri::parse_uri(text).is_err(), "{text}");
+            assert!(
+                IriFormat::new(IriGrammar::Uri).read(text).is_err(),
+                "{text}"
+            );
         }
-        assert!(Iri::parse_uri("\u{e9}").is_err());
+        assert!(IriFormat::new(IriGrammar::Uri).read("\u{e9}").is_err());
         for text in ["{a", "{=a}", "{a:0}", "a b", "{a,}"] {
-            assert!(UriTemplate::parse(text).is_err(), "{text}");
+            assert!(UriTemplateFormat::STANDARD.read(text).is_err(), "{text}");
         }
         for text in ["", "[::1", "a:b:c", "a:70000"] {
-            assert!(HostPort::parse(text).is_err(), "{text}");
+            assert!(HostPortFormat::STANDARD.read(text).is_err(), "{text}");
         }
         assert!(decode_punycode("\u{e9}").is_err());
         assert!(Ipv4AddressFormat::STANDARD.read("1.2.3").is_err());
@@ -213,7 +216,9 @@ fn what_is_held_in_the_value_or_only_asked_allocates_nothing() {
 /// is made in the room it needs.
 #[test]
 fn a_text_that_is_written_is_kept_at_its_size() {
-    let template = UriTemplate::parse("{/list*,path:4}{?x,y}").unwrap();
+    let template = UriTemplateFormat::STANDARD
+        .read("{/list*,path:4}{?x,y}")
+        .unwrap();
     let variables = |name: &str| match name {
         "list" => Some(Value::List(vec!["red".into(), "green".into()])),
         "path" => Some(Value::String("/foo/bar".into())),
@@ -235,7 +240,12 @@ fn a_text_that_is_written_is_kept_at_its_size() {
     let count = (count.0 - given.0, count.1 - given.1, count.2 - given.2);
     assert_eq!(count, (1, 3, 8 + 16 + 32 + 24));
     // Nothing to write is nothing allocated.
-    let (text, count) = counted(|| UriTemplate::parse("x").unwrap().expand(|_| None));
+    let (text, count) = counted(|| {
+        UriTemplateFormat::STANDARD
+            .read("x")
+            .unwrap()
+            .expand(|_| None)
+    });
     assert_eq!(text.unwrap(), "x");
     let _ = count;
     let (_, count) = counted(|| template.expand(|_| None).unwrap());
@@ -281,4 +291,52 @@ fn a_text_that_is_written_is_kept_at_its_size() {
     let (text, count) = counted(|| decode_punycode("egbpdaj6bu4bxfgehfvwxn"));
     assert_eq!(text.unwrap().capacity(), 34);
     assert_eq!(count, (1, 0, 34));
+}
+
+/// A read of the caller's text, a value function and a question of whether a value is written
+/// allocate nothing, of a name, a host, a host and port, a mailbox, a reference and a template; a
+/// write allocates only where its sink grows.
+#[test]
+fn a_read_of_the_text_or_the_parts_allocates_nothing() {
+    let name = HostNameFormat::STANDARD
+        .read("B\u{fc}cher.example")
+        .unwrap();
+    let host_port = HostPortFormat::STANDARD.read("example.com:80").unwrap();
+    let mailbox = MailboxFormat::STANDARD.read("a@example.com").unwrap();
+    let iri = IriFormat::STANDARD.read("http://a/b?c#d").unwrap();
+    let template = UriTemplateFormat::STANDARD.read("{a}{b}").unwrap();
+    let mut sink = String::with_capacity(256);
+    let (_, count) = counted(|| {
+        assert!(HostNameFormat::STANDARD.read_str("example.com").is_ok());
+        assert!(
+            HostNameFormat::STANDARD
+                .read_str("xn--bcher-kva.example")
+                .is_ok()
+        );
+        let _ = HostNameFormat::STANDARD.read_value("example.com", |_, idn| idn);
+        let _ = HostFormat::STANDARD.read_value("[::1]", |parts| parts);
+        let _ = HostPortFormat::STANDARD.read_value("a.example:80", |_, port| port);
+        let _ = MailboxFormat::STANDARD.read_value("a@example.com", |_, at| at);
+        let _ = IriFormat::STANDARD.read_value("http://a/b?c#d", |_, parts| parts);
+        let _ = UriTemplateFormat::STANDARD.read_value("x{a}", |_, level| level);
+        assert!(HostNameFormat::STANDARD.is_writable(&name));
+        assert!(HostPortFormat::STANDARD.is_writable(&host_port));
+        assert!(MailboxFormat::STANDARD.is_writable(&mailbox));
+        assert!(IriFormat::STANDARD.is_writable(&iri));
+        HostNameFormat::STANDARD.write(&mut sink, &name).unwrap();
+        HostPortFormat::STANDARD
+            .write(&mut sink, &host_port)
+            .unwrap();
+        HostFormat::STANDARD
+            .write_parts(&mut sink, HostParts::Ipv6(1))
+            .unwrap();
+        MailboxFormat::STANDARD.write(&mut sink, &mailbox).unwrap();
+        IriFormat::STANDARD.write(&mut sink, &iri).unwrap();
+    });
+    assert_eq!(count, (0, 0, 0));
+    // A template's names are ordered once, to find the first use of each, and so its write judges
+    // them as its read does.
+    let (_, count) = counted(|| UriTemplateFormat::STANDARD.write(&mut sink, &template));
+    assert_eq!(count.1, 0);
+    assert!(sink.ends_with("{a}{b}"));
 }

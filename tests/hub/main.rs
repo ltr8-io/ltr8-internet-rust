@@ -11,12 +11,12 @@ use std::path::Path;
 use std::rc::Rc;
 
 use ltr8_internet::{
-    AddressParserError, EuiError, EuiFormat, EuiWidth, Host, HostError, HostName, HostNameParser,
-    HostNameParserError, HostPort, HostPortParser, HostPortParserError, Ipv4AddressFormat,
-    Ipv4Network, Ipv4NetworkFormat, Ipv6AddressFormat, Ipv6Network, Ipv6NetworkFormat, Iri,
-    IriParser, IriParserError, Mailbox, MailboxParser, MailboxParserError, NetworkParserError,
-    PunycodeError, UriTemplate, UriTemplateParser, UriTemplateParserError, decode_punycode,
-    encode_punycode,
+    AddressParserError, EuiError, EuiFormat, EuiWidth, Host, HostError, HostFormat, HostName,
+    HostNameFormat, HostNameParserError, HostParts, HostPort, HostPortFormat, HostPortParserError,
+    Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat, Ipv6AddressFormat, Ipv6Network,
+    Ipv6NetworkFormat, Iri, IriFormat, IriGrammar, IriParserError, IriParts, Mailbox,
+    MailboxFormat, MailboxParserError, NetworkParserError, PunycodeError, UriTemplate,
+    UriTemplateFormat, UriTemplateParserError, decode_punycode, encode_punycode,
 };
 use serde_json::{Map, Value, json};
 use suite::{Answer, Asked, Case};
@@ -119,10 +119,28 @@ impl Refusal for NetworkParserError {
 }
 refusal!(HostNameParserError, both);
 refusal!(HostError, syntax);
-refusal!(HostPortParserError, both);
-refusal!(MailboxParserError, both);
-refusal!(IriParserError, both);
-refusal!(UriTemplateParserError, both);
+
+/// A refusal of a kind of its own for a bound or a length is the suite's constraint.
+macro_rules! kinds {
+    ($error:ident, $($kind:ident),+) => {
+        impl Refusal for $error {
+            fn said(&self) -> Said {
+                match self {
+                    $error::Syntax { reason, index, .. } => {
+                        Said::Reason(reason.code().into(), (*index).index())
+                    }
+                    $( $error::$kind { constraint, .. } => Said::Constraint(constraint.name().into()), )+
+                    other => panic!("{other:?} is no refusal of the suite"),
+                }
+            }
+        }
+    };
+}
+
+kinds!(HostPortParserError, Constraint, Bound);
+kinds!(MailboxParserError, Length);
+kinds!(IriParserError, Length, Constraint);
+kinds!(UriTemplateParserError, Length, Bound);
 refusal!(PunycodeError, syntax_and_limit);
 
 fn said<T, E: Refusal>(
@@ -732,59 +750,187 @@ fn host_shape(host: &Host) -> Value {
     }
 }
 
+/// What a value function is handed of a host, as the value read gives it: so that the two are
+/// compared.
+fn host_key(host: &Host) -> String {
+    match host {
+        Host::Name(name) => format!("name {}", name.is_internationalized()),
+        Host::Ipv4(address) => format!("ipv4 {}", u32::from(*address)),
+        Host::Ipv6(address) => format!("ipv6 {}", u128::from(*address)),
+        other => panic!("{other:?} is no host of the suite"),
+    }
+}
+
+fn parts_key(parts: HostParts<'_>) -> String {
+    match parts {
+        HostParts::Name { idn, .. } => format!("name {idn}"),
+        HostParts::Ipv4(bits) => format!("ipv4 {bits}"),
+        HostParts::Ipv6(bits) => format!("ipv6 {bits}"),
+        other => panic!("{other:?} is no host of the suite"),
+    }
+}
+
+/// The parts of a host that a write by parts takes, of the text it was read from.
+fn host_parts<'t>(host: &Host, text: &'t str) -> HostParts<'t> {
+    match host {
+        Host::Ipv4(address) => HostParts::Ipv4(u32::from(*address)),
+        Host::Ipv6(address) => HostParts::Ipv6(u128::from(*address)),
+        _ => HostParts::Name {
+            text,
+            idn: matches!(host, Host::Name(name) if name.is_internationalized()),
+        },
+    }
+}
+
+/// A value read under one format and written under the judging one is refused as the read of
+/// its text is, for the constraint the case names.
+fn refused_alike<E: Refusal + PartialEq + std::fmt::Debug>(
+    read: Option<E>,
+    written: Option<E>,
+    writable: bool,
+    name: &str,
+) -> Result<(), String> {
+    if read != written || writable {
+        return Err(format!("the write answers {written:?}, the read {read:?}"));
+    }
+    match written.map(|error| error.said()) {
+        Some(Said::Constraint(found)) if found == name => Ok(()),
+        other => Err(format!("a write refused for {other:?}, not {name}")),
+    }
+}
+
 fn host_name(o: &Opts) -> Reading<Made> {
     o.known(&["allow_idn"])?;
-    let mut builder = HostNameParser::builder();
+    let mut builder = HostNameFormat::builder();
     if let Some(allow) = o.boolean("allow_idn")? {
         builder = builder.allow_idn(allow);
     }
-    let Ok(parser) = builder.build() else {
+    let Ok(format) = builder.build() else {
         return Ok(Made::Refused);
     };
-    let parser = Rc::new(parser);
-    let (reads, checks, judges) = (parser.clone(), parser.clone(), parser.clone());
+    if HostNameFormat::builder()
+        .allow_idn(format.allow_idn())
+        .build()
+        != Ok(format)
+    {
+        return Err(Stop::Fault(
+            "a format built from its accessors is another".into(),
+        ));
+    }
+    let parts = |name: &HostName| name.is_internationalized();
+    let value = |_given: &str, idn: bool| format!("{idn:?}");
+    let given = move |t: &[u8]| {
+        format
+            .read_value(t, |given, _| given.as_bytes() == t)
+            .unwrap_or(true)
+    };
     Ok(Made::Engine(Engine {
-        read: Box::new(move |t| said(reads.parse(t), name_shape)),
-        valid: Box::new(move |t| checks.is_valid(t)),
-        value: Box::new(move |t, name| {
-            let value = HostName::parse(t).map_err(|e| format!("{e:?}"))?;
-            match judges.violation(&value).map(|c| c.name()) {
-                Some(found) if found == name => Ok(()),
-                other => Err(format!(
-                    "violation of the value named {other:?}, not {name}"
-                )),
+        read: Box::new(move |t| {
+            if !given(t) {
+                return Said::Disagreement("read_value is handed another text".into());
             }
+            ask!(format, t, name_shape, parts, value)
         }),
-        plain: Box::new(|t, text| {
-            let mut by = vec![("the plain read", said(HostName::parse(t), name_shape))];
+        valid: Box::new(move |t| format.is_valid(t)),
+        value: Box::new(move |t, name| {
+            let value = HostNameFormat::STANDARD
+                .read(t)
+                .map_err(|e| format!("{e:?}"))?;
+            refused_alike(
+                format.read(t).err(),
+                format.write(&mut String::new(), &value).err(),
+                format.is_writable(&value),
+                name,
+            )
+        }),
+        plain: Box::new(move |t, text| {
+            let mut by = vec![(
+                "the plain read",
+                ask!(HostNameFormat::STANDARD, t, name_shape, parts, value),
+            )];
             if let Some(text) = text {
                 by.push(("from_str", said(text.parse::<HostName>(), name_shape)));
             }
             by
         }),
-        plain_valid: Box::new(|t| HostName::is_valid(t)),
-        is_any: *parser == HostNameParser::ANY,
-        accepted: nothing_written(),
+        plain_valid: Box::new(|t| HostNameFormat::STANDARD.is_valid(t)),
+        is_any: format == HostNameFormat::STANDARD,
+        accepted: Box::new(move |t, written| {
+            let name = format.read(t).map_err(|e| format!("{e:?}"))?;
+            let wrote = writes(
+                |sink| format.write(sink, &name),
+                |sink| format.write_str(sink, name.unicode()),
+                |sink| format.write(sink, &name),
+            )?
+            .map_err(|e| format!("a write of what was read is refused: {e:?}"))?;
+            if written.is_some_and(|written| written != wrote) {
+                return Err(format!("the format wrote {wrote:?}"));
+            }
+            if !format.is_writable(&name) {
+                return Err("is_writable answers false for what is written".into());
+            }
+            if format.read(&wrote).as_ref() != Ok(&name) {
+                return Err("what is written reads as another name".into());
+            }
+            as_given!(format, t)
+        }),
     }))
 }
 
 fn host(o: &Opts) -> Reading<Made> {
     o.known(&[])?;
+    let format = HostFormat::STANDARD;
+    if format != HostFormat::default() {
+        return Err(Stop::Fault("the default is another format".into()));
+    }
     let shape = |host: &Host| (host_shape(host), Some(host.to_string()));
+    let parts = |host: &Host| host_key(host);
+    let value = |parts: HostParts<'_>| format!("{:?}", parts_key(parts));
     Ok(Made::Engine(Engine {
-        read: Box::new(move |t| said(Host::parse(t), shape)),
-        valid: Box::new(|t| Host::is_valid(t)),
+        read: Box::new(move |t| ask!(format, t, shape, parts, value)),
+        valid: Box::new(move |t| format.is_valid(t)),
         value: Box::new(|_, _| Ok(())),
-        plain: Box::new(move |t, text| {
-            let mut by = vec![("the plain read", said(Host::parse(t), shape))];
+        // The format of no option is the one there is, which `read` asked.
+        plain: Box::new(move |_, text| {
+            let mut by = vec![];
             if let Some(text) = text {
                 by.push(("from_str", said(text.parse::<Host>(), shape)));
             }
             by
         }),
-        plain_valid: Box::new(|t| Host::is_valid(t)),
+        plain_valid: Box::new(move |t| format.is_valid(t)),
         is_any: true,
-        accepted: nothing_written(),
+        accepted: Box::new(move |t, written| {
+            let host = format.read(t).map_err(|e| format!("{e:?}"))?;
+            let text = host.to_string();
+            let wrote = writes(
+                |sink| format.write(sink, &host),
+                |sink| format.write_parts(sink, host_parts(&host, &text)),
+                |sink| format.write(sink, &host),
+            )?
+            .map_err(|e| format!("a write of what was read is refused: {e:?}"))?;
+            if written.is_some_and(|written| written != wrote) {
+                return Err(format!("the format wrote {wrote:?}"));
+            }
+            if !format.is_writable(&host) || !format.is_writable_parts(host_parts(&host, &text)) {
+                return Err("is_writable answers false for what is written".into());
+            }
+            if format.read(&wrote).as_ref() != Ok(&host) {
+                return Err("what is written reads as another host".into());
+            }
+            // The parts a read hands are those a write by parts takes.
+            let again = format
+                .read_value(t, |parts| {
+                    let mut sink = String::new();
+                    format.write_parts(&mut sink, parts).map(|()| sink)
+                })
+                .map_err(|e| format!("{e:?}"))?
+                .map_err(|e| format!("the parts read are refused: {e:?}"))?;
+            if format.read(&again).as_ref() != Ok(&host) {
+                return Err("the parts read are written as another host".into());
+            }
+            as_given!(format, t)
+        }),
     }))
 }
 
@@ -797,9 +943,17 @@ fn host_port_shape(host_port: &HostPort) -> (Value, Option<String>) {
     (Value::Object(members), Some(host_port.to_string()))
 }
 
+/// A host and port's host's own text, as `Display` writes it: a name's U-label form.
+fn host_text(host_port: &HostPort) -> String {
+    match host_port.host() {
+        Host::Name(name) => name.unicode().to_owned(),
+        other => other.to_string(),
+    }
+}
+
 fn host_port(o: &Opts) -> Reading<Made> {
     o.known(&["allow_idn", "allow_no_port", "min_port", "max_port"])?;
-    let mut builder = HostPortParser::builder();
+    let mut builder = HostPortFormat::builder();
     if let Some(allow) = o.boolean("allow_idn")? {
         builder = builder.allow_idn(allow);
     }
@@ -812,32 +966,94 @@ fn host_port(o: &Opts) -> Reading<Made> {
     if let Some(port) = o.integer::<u16>("max_port")? {
         builder = builder.max_port(port);
     }
-    let Ok(parser) = builder.build() else {
+    let Ok(format) = builder.build() else {
         return Ok(Made::Refused);
     };
-    let (reads, checks, judges) = (parser, parser, parser);
+    let again = HostPortFormat::builder()
+        .allow_idn(format.allow_idn())
+        .allow_no_port(format.allow_no_port())
+        .min_port(format.min_port())
+        .max_port(format.max_port())
+        .build();
+    if again != Ok(format) {
+        return Err(Stop::Fault(
+            "a format built from its accessors is another".into(),
+        ));
+    }
+    let parts = |host_port: &HostPort| (host_key(host_port.host()), host_port.port());
+    let value = |parts: HostParts<'_>, port: Option<u16>| format!("{:?}", (parts_key(parts), port));
     Ok(Made::Engine(Engine {
-        read: Box::new(move |t| said(reads.parse(t), host_port_shape)),
-        valid: Box::new(move |t| checks.is_valid(t)),
+        read: Box::new(move |t| ask!(format, t, host_port_shape, parts, value)),
+        valid: Box::new(move |t| format.is_valid(t)),
         value: Box::new(move |t, name| {
-            let value = HostPort::parse(t).map_err(|e| format!("{e:?}"))?;
-            match judges.violation(&value).map(|c| c.name()) {
-                Some(found) if found == name => Ok(()),
-                other => Err(format!(
-                    "violation of the value named {other:?}, not {name}"
-                )),
+            let value = HostPortFormat::STANDARD
+                .read(t)
+                .map_err(|e| format!("{e:?}"))?;
+            let text = host_text(&value);
+            let by_parts = format
+                .write_parts(
+                    &mut String::new(),
+                    host_parts(value.host(), &text),
+                    value.port(),
+                )
+                .err();
+            let written = format.write(&mut String::new(), &value).err();
+            if by_parts != written
+                || format.is_writable_parts(host_parts(value.host(), &text), value.port())
+            {
+                return Err(format!("the write by parts answers {by_parts:?}"));
             }
+            refused_alike(
+                format.read(t).err(),
+                written,
+                format.is_writable(&value),
+                name,
+            )
         }),
-        plain: Box::new(|t, text| {
-            let mut by = vec![("the plain read", said(HostPort::parse(t), host_port_shape))];
+        plain: Box::new(move |t, text| {
+            let mut by = vec![(
+                "the plain read",
+                ask!(HostPortFormat::STANDARD, t, host_port_shape, parts, value),
+            )];
             if let Some(text) = text {
                 by.push(("from_str", said(text.parse::<HostPort>(), host_port_shape)));
             }
             by
         }),
-        plain_valid: Box::new(|t| HostPort::is_valid(t)),
-        is_any: parser == HostPortParser::ANY,
-        accepted: nothing_written(),
+        plain_valid: Box::new(|t| HostPortFormat::STANDARD.is_valid(t)),
+        is_any: format == HostPortFormat::STANDARD,
+        accepted: Box::new(move |t, written| {
+            let host_port = format.read(t).map_err(|e| format!("{e:?}"))?;
+            let text = host_text(&host_port);
+            let parts = host_parts(host_port.host(), &text);
+            let wrote = writes(
+                |sink| format.write(sink, &host_port),
+                |sink| format.write_parts(sink, parts, host_port.port()),
+                |sink| format.write(sink, &host_port),
+            )?
+            .map_err(|e| format!("a write of what was read is refused: {e:?}"))?;
+            if written.is_some_and(|written| written != wrote) {
+                return Err(format!("the format wrote {wrote:?}"));
+            }
+            if !format.is_writable(&host_port) || !format.is_writable_parts(parts, host_port.port())
+            {
+                return Err("is_writable answers false for what is written".into());
+            }
+            if format.read(&wrote).as_ref() != Ok(&host_port) {
+                return Err("what is written reads as another host and port".into());
+            }
+            let again = format
+                .read_value(t, |parts, port| {
+                    let mut sink = String::new();
+                    format.write_parts(&mut sink, parts, port).map(|()| sink)
+                })
+                .map_err(|e| format!("{e:?}"))?
+                .map_err(|e| format!("the parts read are refused: {e:?}"))?;
+            if format.read(&again).as_ref() != Ok(&host_port) {
+                return Err("the parts read are written as another host and port".into());
+            }
+            as_given!(format, t)
+        }),
     }))
 }
 
@@ -848,6 +1064,32 @@ fn mailbox_shape(mailbox: &Mailbox) -> (Value, Option<String>) {
     )
 }
 
+/// A value whose text is its one spelling is written as that text, by value, as a text and into
+/// octets, and read back.
+macro_rules! text_written {
+    ($format:expr, $t:expr, $written:expr, $value:ident) => {{
+        let (format, t, written) = (&$format, $t, $written);
+        let value = format.read(t).map_err(|e| format!("{e:?}"))?;
+        let text = value.to_string();
+        let wrote = writes(
+            |sink| format.write(sink, &value),
+            |sink| format.write_str(sink, &text),
+            |sink| format.write(sink, &value),
+        )?
+        .map_err(|e| format!("a write of what was read is refused: {e:?}"))?;
+        if written.is_some_and(|written| written != wrote) || wrote.as_bytes() != t {
+            return Err(format!("the format wrote {wrote:?}"));
+        }
+        if !format.is_writable(&value) {
+            return Err("is_writable answers false for what is written".into());
+        }
+        if format.read(&wrote).as_ref() != Ok(&value) {
+            return Err(concat!("what is written reads as another ", stringify!($value)).into());
+        }
+        as_given!(format, t)
+    }};
+}
+
 fn mailbox(o: &Opts) -> Reading<Made> {
     o.known(&[
         "min_length",
@@ -855,12 +1097,12 @@ fn mailbox(o: &Opts) -> Reading<Made> {
         "allow_dot_atom_domain",
         "allow_internationalized",
     ])?;
-    let mut builder = MailboxParser::builder();
-    if let Some(octets) = o.integer::<usize>("min_length")? {
-        builder = builder.min_length(octets);
+    let mut builder = MailboxFormat::builder();
+    if let Some(code_points) = o.integer::<u64>("min_length")? {
+        builder = builder.min_length(code_points);
     }
-    if let Some(octets) = o.integer::<usize>("max_length")? {
-        builder = builder.max_length(octets);
+    if let Some(code_points) = o.integer::<u64>("max_length")? {
+        builder = builder.max_length(code_points);
     }
     if let Some(allow) = o.boolean("allow_dot_atom_domain")? {
         builder = builder.allow_dot_atom_domain(allow);
@@ -868,25 +1110,42 @@ fn mailbox(o: &Opts) -> Reading<Made> {
     if let Some(allow) = o.boolean("allow_internationalized")? {
         builder = builder.allow_internationalized(allow);
     }
-    let Ok(parser) = builder.build() else {
+    let Ok(format) = builder.build() else {
         return Ok(Made::Refused);
     };
-    let (reads, checks) = (parser, parser);
+    let mut again = MailboxFormat::builder()
+        .allow_dot_atom_domain(format.allow_dot_atom_domain())
+        .allow_internationalized(format.allow_internationalized());
+    if format.allow_dot_atom_domain() {
+        again = again
+            .min_length(format.min_length())
+            .max_length(format.max_length());
+    }
+    if again.build() != Ok(format) {
+        return Err(Stop::Fault(
+            "a format built from its accessors is another".into(),
+        ));
+    }
+    let parts = |mailbox: &Mailbox| mailbox.local_part().to_owned();
+    let value = |given: &str, at: usize| format!("{:?}", given[..at].to_owned());
     Ok(Made::Engine(Engine {
-        read: Box::new(move |t| said(reads.parse(t), mailbox_shape)),
-        valid: Box::new(move |t| checks.is_valid(t)),
+        read: Box::new(move |t| ask!(format, t, mailbox_shape, parts, value)),
+        valid: Box::new(move |t| format.is_valid(t)),
         // Its options on the value are none: a mailbox's constraints are on the text.
         value: Box::new(|_, _| Ok(())),
-        plain: Box::new(|t, text| {
-            let mut by = vec![("the plain read", said(Mailbox::parse(t), mailbox_shape))];
+        plain: Box::new(move |t, text| {
+            let mut by = vec![(
+                "the plain read",
+                ask!(MailboxFormat::STANDARD, t, mailbox_shape, parts, value),
+            )];
             if let Some(text) = text {
                 by.push(("from_str", said(text.parse::<Mailbox>(), mailbox_shape)));
             }
             by
         }),
-        plain_valid: Box::new(|t| Mailbox::is_valid(t)),
-        is_any: parser == MailboxParser::ANY,
-        accepted: nothing_written(),
+        plain_valid: Box::new(|t| MailboxFormat::STANDARD.is_valid(t)),
+        is_any: format == MailboxFormat::STANDARD,
+        accepted: Box::new(move |t, written| text_written!(format, t, written, mailbox)),
     }))
 }
 
@@ -918,7 +1177,48 @@ fn iri_shape(iri: &Iri) -> (Value, Option<String>) {
     (Value::Object(members), None)
 }
 
-fn reference(o: &Opts, grammar_iri: bool) -> Reading<Made> {
+type Components = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<ltr8_internet::HostKind>,
+    Option<String>,
+    String,
+    Option<String>,
+    Option<String>,
+);
+
+/// A reference's parts as its accessors answer them.
+fn components(iri: &Iri) -> Components {
+    let owned = |part: Option<&str>| part.map(str::to_owned);
+    (
+        owned(iri.scheme()),
+        owned(iri.userinfo()),
+        owned(iri.host()),
+        iri.host_kind(),
+        owned(iri.port()),
+        iri.path().to_owned(),
+        owned(iri.query()),
+        owned(iri.fragment()),
+    )
+}
+
+/// A reference's parts as a value function slices them from the text.
+fn sliced(given: &str, parts: IriParts) -> Components {
+    let part = |range: Option<std::ops::Range<usize>>| range.map(|range| given[range].to_owned());
+    (
+        part(parts.scheme()),
+        part(parts.userinfo()),
+        part(parts.host()),
+        parts.host_kind(),
+        part(parts.port()),
+        given[parts.path()].to_owned(),
+        part(parts.query()),
+        part(parts.fragment()),
+    )
+}
+
+fn reference(o: &Opts, grammar: IriGrammar) -> Reading<Made> {
     o.known(&[
         "min_length",
         "max_length",
@@ -926,22 +1226,16 @@ fn reference(o: &Opts, grammar_iri: bool) -> Reading<Made> {
         "schemes",
         "allow_fragment",
     ])?;
-    let begin = || {
-        if grammar_iri {
-            IriParser::iri_builder()
-        } else {
-            IriParser::uri_builder()
-        }
-    };
+    let begin = || IriFormat::builder().grammar(grammar);
     let mut builder = begin();
     let mut lengths = begin();
-    if let Some(octets) = o.integer::<usize>("min_length")? {
-        builder = builder.min_length(octets);
-        lengths = lengths.min_length(octets);
+    if let Some(code_points) = o.integer::<u64>("min_length")? {
+        builder = builder.min_length(code_points);
+        lengths = lengths.min_length(code_points);
     }
-    if let Some(octets) = o.integer::<usize>("max_length")? {
-        builder = builder.max_length(octets);
-        lengths = lengths.max_length(octets);
+    if let Some(code_points) = o.integer::<u64>("max_length")? {
+        builder = builder.max_length(code_points);
+        lengths = lengths.max_length(code_points);
     }
     if let Some(allow) = o.boolean("allow_relative")? {
         builder = builder.allow_relative(allow);
@@ -953,49 +1247,59 @@ fn reference(o: &Opts, grammar_iri: bool) -> Reading<Made> {
     if let Some(allow) = o.boolean("allow_fragment")? {
         builder = builder.allow_fragment(allow);
     }
-    let Ok(parser) = builder.build() else {
+    let Ok(format) = builder.build() else {
         return Ok(Made::Refused);
     };
+    let mut again = IriFormat::builder()
+        .grammar(format.grammar())
+        .min_length(format.min_length())
+        .max_length(format.max_length())
+        .allow_relative(format.allow_relative())
+        .allow_fragment(format.allow_fragment());
+    if let Some(schemes) = format.schemes() {
+        let schemes: Vec<&str> = schemes.iter().map(|scheme| &**scheme).collect();
+        again = again.schemes(&schemes);
+    }
+    if again.build().as_ref() != Ok(&format) {
+        return Err(Stop::Fault(
+            "a format built from its accessors is another".into(),
+        ));
+    }
     let lengths = lengths.build().map_err(|e| e.to_string())?;
-    let parser = Rc::new(parser);
-    let (reads, checks, judges) = (parser.clone(), parser.clone(), parser.clone());
-    let any = if grammar_iri {
-        IriParser::IRI
-    } else {
-        IriParser::URI
-    };
+    let format = Rc::new(format);
+    let (reads, checks, judges, writer) = (
+        format.clone(),
+        format.clone(),
+        format.clone(),
+        format.clone(),
+    );
+    let parts = |iri: &Iri| components(iri);
+    let value = |given: &str, parts: IriParts| format!("{:?}", sliced(given, parts));
+    let plain = IriFormat::new(grammar);
     Ok(Made::Engine(Engine {
-        read: Box::new(move |t| said(reads.parse(t), iri_shape)),
+        read: Box::new(move |t| ask!(reads, t, iri_shape, parts, value)),
         valid: Box::new(move |t| checks.is_valid(t)),
         value: Box::new(move |t, name| {
             if matches!(name, "min_length" | "max_length") {
                 return Ok(());
             }
-            let value = lengths.parse(t).map_err(|e| format!("{e:?}"))?;
-            match judges.violation(&value).map(|c| c.name()) {
-                Some(found) if found == name => Ok(()),
-                other => Err(format!(
-                    "violation of the value named {other:?}, not {name}"
-                )),
-            }
+            let value = lengths.read(t).map_err(|e| format!("{e:?}"))?;
+            refused_alike(
+                judges.read(t).err(),
+                judges.write(&mut String::new(), &value).err(),
+                judges.is_writable(&value),
+                name,
+            )
         }),
         plain: Box::new(move |t, _| {
-            let plain = if grammar_iri {
-                Iri::parse_iri(t)
-            } else {
-                Iri::parse_uri(t)
-            };
-            vec![("the plain read", said(plain, iri_shape))]
+            vec![(
+                "the plain read",
+                ask!(IriFormat::new(grammar), t, iri_shape, parts, value),
+            )]
         }),
-        plain_valid: Box::new(move |t| {
-            if grammar_iri {
-                Iri::is_iri(t)
-            } else {
-                Iri::is_uri(t)
-            }
-        }),
-        is_any: *parser == any,
-        accepted: nothing_written(),
+        plain_valid: Box::new(move |t| plain.is_valid(t)),
+        is_any: *format == IriFormat::new(grammar),
+        accepted: Box::new(move |t, written| text_written!(writer, t, written, reference)),
     }))
 }
 
@@ -1009,48 +1313,59 @@ fn template_shape(template: &UriTemplate) -> (Value, Option<String>) {
 
 fn template(o: &Opts) -> Reading<Made> {
     o.known(&["min_length", "max_length", "max_level"])?;
-    let mut builder = UriTemplateParser::builder();
-    let mut lengths = UriTemplateParser::builder();
-    if let Some(octets) = o.integer::<usize>("min_length")? {
-        builder = builder.min_length(octets);
-        lengths = lengths.min_length(octets);
+    let mut builder = UriTemplateFormat::builder();
+    let mut lengths = UriTemplateFormat::builder();
+    if let Some(code_points) = o.integer::<u64>("min_length")? {
+        builder = builder.min_length(code_points);
+        lengths = lengths.min_length(code_points);
     }
-    if let Some(octets) = o.integer::<usize>("max_length")? {
-        builder = builder.max_length(octets);
-        lengths = lengths.max_length(octets);
+    if let Some(code_points) = o.integer::<u64>("max_length")? {
+        builder = builder.max_length(code_points);
+        lengths = lengths.max_length(code_points);
     }
     if let Some(level) = o.integer::<u8>("max_level")? {
         builder = builder.max_level(level);
     }
-    let Ok(parser) = builder.build() else {
+    let Ok(format) = builder.build() else {
         return Ok(Made::Refused);
     };
+    let again = UriTemplateFormat::builder()
+        .min_length(format.min_length())
+        .max_length(format.max_length())
+        .max_level(format.max_level())
+        .build();
+    if again != Ok(format) {
+        return Err(Stop::Fault(
+            "a format built from its accessors is another".into(),
+        ));
+    }
     let lengths = lengths.build().map_err(|e| e.to_string())?;
-    let (reads, checks, judges) = (parser, parser, parser);
+    let parts = |template: &UriTemplate| template.level();
+    let value = |_given: &str, level: u8| format!("{level:?}");
     Ok(Made::Engine(Engine {
-        read: Box::new(move |t| said(reads.parse(t), template_shape)),
-        valid: Box::new(move |t| checks.is_valid(t)),
+        read: Box::new(move |t| ask!(format, t, template_shape, parts, value)),
+        valid: Box::new(move |t| format.is_valid(t)),
         value: Box::new(move |t, name| {
             if matches!(name, "min_length" | "max_length") {
                 return Ok(());
             }
-            let value = lengths.parse(t).map_err(|e| format!("{e:?}"))?;
-            match judges.violation(&value).map(|c| c.name()) {
-                Some(found) if found == name => Ok(()),
-                other => Err(format!(
-                    "violation of the value named {other:?}, not {name}"
-                )),
-            }
+            let value = lengths.read(t).map_err(|e| format!("{e:?}"))?;
+            refused_alike(
+                format.read(t).err(),
+                format.write(&mut String::new(), &value).err(),
+                format.is_writable(&value),
+                name,
+            )
         }),
-        plain: Box::new(|t, _| {
+        plain: Box::new(move |t, _| {
             vec![(
                 "the plain read",
-                said(UriTemplate::parse(t), template_shape),
+                ask!(UriTemplateFormat::STANDARD, t, template_shape, parts, value),
             )]
         }),
-        plain_valid: Box::new(|t| UriTemplate::is_valid(t)),
-        is_any: parser == UriTemplateParser::ANY,
-        accepted: nothing_written(),
+        plain_valid: Box::new(|t| UriTemplateFormat::STANDARD.is_valid(t)),
+        is_any: format == UriTemplateFormat::STANDARD,
+        accepted: Box::new(move |t, written| text_written!(format, t, written, template)),
     }))
 }
 
@@ -1084,8 +1399,8 @@ fn engine(case: &Case) -> Reading<Made> {
         "host" => host(&o),
         "host-port" => host_port(&o),
         "mailbox" => mailbox(&o),
-        "uri-reference" => reference(&o, false),
-        "iri-reference" => reference(&o, true),
+        "uri-reference" => reference(&o, IriGrammar::Uri),
+        "iri-reference" => reference(&o, IriGrammar::Iri),
         "uri-template" => template(&o),
         "punycode" => punycode(&o),
         other => Err(Stop::Fault(format!(
@@ -1268,8 +1583,9 @@ fn expansion(value: &Value) -> Result<Result<String, String>, String> {
     for (name, value) in stated {
         variables.insert(name.clone(), variable(value)?);
     }
-    let template =
-        UriTemplate::parse(template).map_err(|e| format!("the template is refused: {e:?}"))?;
+    let template = UriTemplateFormat::STANDARD
+        .read(template)
+        .map_err(|e| format!("the template is refused: {e:?}"))?;
     match template.expand(|name| variables.get(name).cloned()) {
         Ok(text) => Ok(Ok(text)),
         Err(ltr8_internet::ExpansionError::Refused { reason, .. }) => Ok(Err(reason.code().into())),

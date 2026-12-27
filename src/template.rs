@@ -9,8 +9,10 @@ use core::fmt;
 
 use ltr8_unicode_units::{is_longer_than_code_points_bytes, is_shorter_than_code_points_bytes};
 
-use crate::error::{BuildError, at, code_enum, refusal_error};
+use crate::address::judged_str;
+use crate::error::{BuildError, at, code_enum, count_of, length_message};
 use crate::iri::{is_sub_delim, is_ucs_or_private, is_unreserved};
+use crate::sink::Sink;
 use crate::text::{decode, hex_value};
 
 code_enum! {
@@ -56,34 +58,95 @@ code_enum! {
     }
 }
 
-refusal_error! {
-    /// A text refused as a URI Template, or a text or a template that a parser's options refuse.
-    ///
-    /// A refusal holds nothing of the text. Both variants are `#[non_exhaustive]`:
-    ///
-    /// ```compile_fail,E0639
-    /// use ltr8_internet::{UriTemplateParserError, UriTemplateReason};
-    /// let _ = UriTemplateParserError::Syntax { reason: UriTemplateReason::Literal, index: 0 };
-    /// ```
-    ///
-    /// ```compile_fail,E0639
-    /// use ltr8_internet::{UriTemplateConstraint, UriTemplateParserError};
-    /// let _ = UriTemplateParserError::Constraint { constraint: UriTemplateConstraint::MaxLevel };
-    /// ```
-    ///
-    /// ```
-    /// use ltr8_internet::{UriTemplateParserError, UriTemplateReason};
-    /// fn f(error: UriTemplateParserError) -> Option<(UriTemplateReason, usize)> {
-    ///     match error {
-    ///         UriTemplateParserError::Syntax { reason, index, .. } => Some((reason, index)),
-    ///         _ => None,
-    ///     }
-    /// }
-    /// ```
-    UriTemplateParserError, UriTemplateReason, UriTemplateConstraint, usize,
-    "The text is no URI Template.",
-    "The text is of a length that the options refuse, or a template that they refuse."
+/// A text refused as a URI Template, or a text or a template that a format's options refuse: what
+/// every read and write of a [`UriTemplateFormat`] answers when it refuses.
+///
+/// It holds nothing of the text, so it is safe to log: a reason and an index, which length, the
+/// text's count of code points and the bound, or the level's bound. Every variant is
+/// `#[non_exhaustive]`, and a program cannot make one:
+///
+/// ```compile_fail,E0639
+/// use ltr8_internet::{UriTemplateParserError, UriTemplateReason};
+/// let _ = UriTemplateParserError::Syntax { reason: UriTemplateReason::Literal, index: 0 };
+/// ```
+///
+/// ```compile_fail,E0639
+/// use ltr8_internet::{UriTemplateConstraint, UriTemplateParserError};
+/// let _ = UriTemplateParserError::Bound { constraint: UriTemplateConstraint::MaxLevel, bound: 1 };
+/// ```
+///
+/// ```
+/// use ltr8_internet::{UriTemplateParserError, UriTemplateReason};
+/// fn f(error: UriTemplateParserError) -> Option<(UriTemplateReason, usize)> {
+///     match error {
+///         UriTemplateParserError::Syntax { reason, index, .. } => Some((reason, index)),
+///         UriTemplateParserError::Length { .. } => None,
+///         UriTemplateParserError::Bound { .. } => None,
+///         _ => None,
+///     }
+/// }
+/// ```
+///
+/// ```compile_fail,E0004
+/// use ltr8_internet::{UriTemplateParserError, UriTemplateReason};
+/// fn f(error: UriTemplateParserError) -> Option<(UriTemplateReason, usize)> {
+///     match error {
+///         UriTemplateParserError::Syntax { reason, index, .. } => Some((reason, index)),
+///         UriTemplateParserError::Length { .. } => None,
+///         UriTemplateParserError::Bound { .. } => None,
+///     }
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum UriTemplateParserError {
+    /// The text is no URI Template.
+    #[non_exhaustive]
+    Syntax {
+        /// What is wrong.
+        reason: UriTemplateReason,
+        /// Where, in bytes from the start of the text given, which stands before a character.
+        index: usize,
+    },
+    /// The text is of a length that `min_length` or `max_length` refuses, which is judged first.
+    #[non_exhaustive]
+    Length {
+        /// Which bound: [`UriTemplateConstraint::MinLength`] or
+        /// [`UriTemplateConstraint::MaxLength`].
+        constraint: UriTemplateConstraint,
+        /// The text's length in code points, each ill-formed subpart of UTF-8 one. It is counted
+        /// only where this error is made: a quiet read and a check count no further than the
+        /// bound.
+        count: u64,
+        /// The bound in force, in code points: the option's figure, and nothing of the text.
+        bound: u64,
+    },
+    /// The template's level is above `max_level`.
+    #[non_exhaustive]
+    Bound {
+        /// Which bound: [`UriTemplateConstraint::MaxLevel`].
+        constraint: UriTemplateConstraint,
+        /// The format's `max_level`, 1 to 3: its figure, and nothing of the text.
+        bound: u8,
+    },
 }
+
+impl fmt::Display for UriTemplateParserError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Syntax { reason, index } => {
+                write!(f, "{reason}")?;
+                at(f, *index)
+            }
+            Self::Length { constraint, .. } => length_message(f, constraint.name()),
+            Self::Bound { constraint, .. } => {
+                write!(f, "the {} option refuses it", constraint.name())
+            }
+        }
+    }
+}
+
+impl Error for UriTemplateParserError {}
 
 code_enum! {
     /// Why an expansion is refused.
@@ -391,9 +454,9 @@ fn first_uses(t: &[u8], mut names: Vec<u32>) -> Box<[u32]> {
 /// Two templates are equal when their texts are.
 ///
 /// ```
-/// use ltr8_internet::UriTemplate;
+/// use ltr8_internet::UriTemplateFormat;
 ///
-/// let template = UriTemplate::parse("/search{?q,page:2}{&q}")?;
+/// let template = UriTemplateFormat::STANDARD.read("/search{?q,page:2}{&q}")?;
 /// assert_eq!(template.level(), 4);
 /// assert_eq!(template.variables().collect::<Vec<_>>(), ["q", "page"]);
 /// # Ok::<(), ltr8_internet::UriTemplateParserError>(())
@@ -408,25 +471,6 @@ pub struct UriTemplate {
 }
 
 impl UriTemplate {
-    /// Reads a URI Template with no option: a text of at most 8,192 code points, of any level.
-    ///
-    /// A text is anything that gives its bytes, a `str` or octets that may be no UTF-8, and an
-    /// index counts bytes.
-    ///
-    /// # Errors
-    ///
-    /// The text is no URI Template, with the [`UriTemplateReason`] and its index, or it is longer
-    /// than 8,192 code points.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, UriTemplateParserError> {
-        UriTemplateParser::ANY.parse(text)
-    }
-
-    /// Whether the text is a template that [`parse`](Self::parse) reads.
-    #[must_use]
-    pub fn is_valid<T: AsRef<[u8]> + ?Sized>(text: &T) -> bool {
-        UriTemplateParser::ANY.is_valid(text)
-    }
-
     /// The lowest of RFC 6570 section 1.2's levels that holds the template, 1 to 4.
     #[must_use]
     pub const fn level(&self) -> u8 {
@@ -453,9 +497,9 @@ impl UriTemplate {
     /// A prefix modifier is on a variable that is a list or a map: [`ExpansionReason`].
     ///
     /// ```
-    /// use ltr8_internet::{UriTemplate, Value};
+    /// use ltr8_internet::{UriTemplateFormat, Value};
     ///
-    /// let template = UriTemplate::parse("{/list*,path:4}{?x,y}")?;
+    /// let template = UriTemplateFormat::STANDARD.read("{/list*,path:4}{?x,y}")?;
     /// let text = template.expand(|name| match name {
     ///     "list" => Some(Value::List(vec!["red".into(), "green".into()])),
     ///     "path" => Some(Value::String("/foo/bar".into())),
@@ -737,11 +781,21 @@ fn expand_expression(
 }
 
 /// 8,192 code points, the longest text that a read admits where no option says otherwise.
-const MAX_LENGTH: usize = 8192;
+const MAX_LENGTH: u64 = 8192;
 /// 65,536 code points, the most that `max_length` may be: eight times the default.
-const UPPER_BOUND: usize = 8 * MAX_LENGTH;
+const UPPER_BOUND: u64 = 8 * MAX_LENGTH;
 
-/// A reader of URI Templates, whose options limit the length of the text and the level.
+/// Why a text is refused, before the error is made: the error's count is made only for `read`.
+enum Judged {
+    Short,
+    Long,
+    Syntax(Fault),
+    Level,
+}
+
+/// Reads and writes a URI Template's text, under options that limit the length of the text and
+/// the level: one value for both directions. Its expansion is no write of its text, and stays on
+/// [`UriTemplate::expand`].
 ///
 /// | Option | Admits |
 /// |---|---|
@@ -750,201 +804,345 @@ const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 /// | `max_level` | a template of at most this level, 1 to 4, and 4 where it is not set |
 ///
 /// The length is judged first, before the text is parsed, and a text of a length the options
-/// refuse is refused for that, whatever else is wrong with it. The level is judged once the text is
-/// a template. A length is a limit on a text that is read: an expansion is written, and is not
-/// limited. Options make no parser where `max_level` is outside 1 to 4, `max_length` is above
-/// 65,536, or `min_length` is above `max_length`, set or by default.
+/// refuse is refused for that, as [`UriTemplateParserError::Length`], whatever else is wrong with
+/// it. The level is judged once the text is a template, as [`UriTemplateParserError::Bound`]. A
+/// length is a limit on a text that is read: an expansion is written, and is not limited. Options
+/// make no format where `max_level` is outside 1 to 4, `max_length` is above 65,536, or
+/// `min_length` is above `max_length`, set or by default.
 ///
-/// Two parsers made of the same options, once resolved, are equal, and equal parsers answer every
-/// text alike: an option given at its default is held as one left out.
+/// A template is its text as written, and two are equal when their texts are. A write appends
+/// that text, where this format's read reads it, and refuses it, as the read does, where it does
+/// not, as a template of a higher level may be. Two formats made of the same options, once
+/// resolved, are equal, and equal formats answer every text alike: an option given at its default
+/// is held as one left out.
 ///
 /// ```
-/// use ltr8_internet::{UriTemplateConstraint, UriTemplateParser, UriTemplateParserError};
+/// use ltr8_internet::{UriTemplateConstraint, UriTemplateFormat, UriTemplateParserError};
 ///
-/// static SIMPLE: UriTemplateParser = match UriTemplateParser::builder().max_level(2).build() {
-///     Ok(parser) => parser,
+/// static SIMPLE: UriTemplateFormat = match UriTemplateFormat::builder().max_level(2).build() {
+///     Ok(format) => format,
 ///     Err(_) => panic!("options that admit something"),
 /// };
 ///
 /// assert!(SIMPLE.is_valid("{+path}/here"));
 /// assert!(matches!(
-///     SIMPLE.parse("{?q}"),
-///     Err(UriTemplateParserError::Constraint { constraint: UriTemplateConstraint::MaxLevel, .. }),
+///     SIMPLE.read("{?q}"),
+///     Err(UriTemplateParserError::Bound { constraint: UriTemplateConstraint::MaxLevel, bound: 2, .. }),
 /// ));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct UriTemplateParser {
-    min_length: Option<usize>,
-    max_length: Option<usize>,
-    max_level: Option<u8>,
+pub struct UriTemplateFormat {
+    min_length: u64,
+    max_length: u64,
+    max_level: u8,
 }
 
-/// The options of a [`UriTemplateParser`], set one at a time. A setter that is called twice keeps
+/// The options of a [`UriTemplateFormat`], set one at a time. A setter that is called twice keeps
 /// the second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[must_use]
-pub struct UriTemplateParserBuilder {
-    parser: UriTemplateParser,
+pub struct UriTemplateFormatBuilder {
+    min_length: Option<u64>,
+    max_length: Option<u64>,
+    max_level: Option<u8>,
 }
 
-impl UriTemplateParser {
-    /// The parser with no option set. It is what [`UriTemplate::parse`] reads with.
-    pub const ANY: Self = Self {
-        min_length: None,
-        max_length: None,
-        max_level: None,
+impl UriTemplateFormat {
+    /// The format with no option set: a template of up to 8,192 code points, of any level.
+    pub const STANDARD: Self = Self {
+        min_length: 0,
+        max_length: MAX_LENGTH,
+        max_level: 4,
     };
 
-    /// Begins a parser whose options are set one at a time.
-    pub const fn builder() -> UriTemplateParserBuilder {
-        UriTemplateParserBuilder { parser: Self::ANY }
+    /// Begins a format whose options are set one at a time.
+    pub const fn builder() -> UriTemplateFormatBuilder {
+        UriTemplateFormatBuilder {
+            min_length: None,
+            max_length: None,
+            max_level: None,
+        }
     }
 
-    /// Reads the text to a template.
-    ///
-    /// # Errors
-    ///
-    /// The text is of a length that the options refuse, or no template, or one of a level above
-    /// `max_level`.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(
-        &self,
-        text: &T,
-    ) -> Result<UriTemplate, UriTemplateParserError> {
-        let t = text.as_ref();
-        let mut counted = Names::Count(0);
-        let level = self.read(t, &mut counted)?;
-        let Names::Count(count) = counted else {
-            unreachable!("a count is counted")
-        };
-        // The text is a template, so the second read finds it so, and records the names.
+    /// The fewest code points a text may have: 0 where `min_length` is not set.
+    #[must_use]
+    pub const fn min_length(&self) -> u64 {
+        self.min_length
+    }
+
+    /// The most code points a text may have, in force: 8,192 where `max_length` is not set.
+    #[must_use]
+    pub const fn max_length(&self) -> u64 {
+        self.max_length
+    }
+
+    /// The highest of RFC 6570's levels admitted: 4 where `max_level` is not set.
+    #[must_use]
+    pub const fn max_level(&self) -> u8 {
+        self.max_level
+    }
+
+    /// Judges the text: its length in code points first, `min_length` first, then the grammar,
+    /// then the level. A text of `n` octets is of `n / 4` to `n` code points, so the length settles
+    /// most texts and the rest is read no further than the bound.
+    fn judge(&self, t: &[u8], names: &mut Names) -> Result<u8, Judged> {
+        if is_shorter_than_code_points_bytes(t, figure(self.min_length)) {
+            return Err(Judged::Short);
+        }
+        if is_longer_than_code_points_bytes(t, figure(self.max_length)) {
+            return Err(Judged::Long);
+        }
+        let level = scan(t, names).map_err(Judged::Syntax)?;
+        if level > self.max_level {
+            return Err(Judged::Level);
+        }
+        Ok(level)
+    }
+
+    /// The error of a text refused, its count made here and only here.
+    fn error(&self, t: &[u8], judged: Judged) -> UriTemplateParserError {
+        match judged {
+            Judged::Short => UriTemplateParserError::Length {
+                constraint: UriTemplateConstraint::MinLength,
+                count: count_of(t),
+                bound: self.min_length,
+            },
+            Judged::Long => UriTemplateParserError::Length {
+                constraint: UriTemplateConstraint::MaxLength,
+                count: count_of(t),
+                bound: self.max_length,
+            },
+            Judged::Syntax((reason, index)) => UriTemplateParserError::Syntax { reason, index },
+            Judged::Level => UriTemplateParserError::Bound {
+                constraint: UriTemplateConstraint::MaxLevel,
+                bound: self.max_level,
+            },
+        }
+    }
+
+    fn checked(&self, t: &[u8]) -> Result<u8, UriTemplateParserError> {
+        self.judge(t, &mut Names::Count(0))
+            .map_err(|judged| self.error(t, judged))
+    }
+
+    /// The template of a text judged, of `count` names: the second read finds it so, and records
+    /// the names.
+    fn template(t: &[u8], level: u8, count: usize) -> UriTemplate {
         let mut recorded = Names::Record(Vec::with_capacity(count));
         let _ = scan(t, &mut recorded);
         let Names::Record(names) = recorded else {
             unreachable!("a record is recorded")
         };
-        // A text that is read is UTF-8: an octet of no character is refused as a character.
-        let text = core::str::from_utf8(t).map_or_else(|_| Box::from(""), Box::from);
-        Ok(UriTemplate {
-            text,
+        UriTemplate {
+            text: Box::from(judged_str(t)),
             level,
             variables: first_uses(t, names),
-        })
+        }
     }
 
-    /// Whether the text is one that [`parse`](Self::parse) reads.
+    /// Reads the text to a template.
+    ///
+    /// A text is anything that gives its bytes, a `str` or octets that may be no UTF-8, and an
+    /// index counts bytes from the start of the text given, a slice of a larger one among them.
+    ///
+    /// # Errors
+    ///
+    /// The text is of a length that the options refuse, or no template, with the
+    /// [`UriTemplateReason`] and its index, or one of a level above `max_level`.
+    pub fn read<T: AsRef<[u8]> + ?Sized>(
+        &self,
+        text: &T,
+    ) -> Result<UriTemplate, UriTemplateParserError> {
+        let t = text.as_ref();
+        let mut counted = Names::Count(0);
+        let level = self
+            .judge(t, &mut counted)
+            .map_err(|judged| self.error(t, judged))?;
+        let Names::Count(count) = counted else {
+            unreachable!("a count is counted")
+        };
+        Ok(Self::template(t, level, count))
+    }
+
+    /// What [`read`](Self::read) answers, or `None` where it refuses. It makes no error, and
+    /// counts no further than a bound.
+    #[must_use]
+    pub fn try_read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Option<UriTemplate> {
+        let t = text.as_ref();
+        let mut counted = Names::Count(0);
+        let level = self.judge(t, &mut counted).ok()?;
+        let Names::Count(count) = counted else {
+            unreachable!("a count is counted")
+        };
+        Some(Self::template(t, level, count))
+    }
+
+    /// Reads the text and answers it as it was given, borrowed: a text that
+    /// [`read`](Self::read) reads, refused where `read` refuses it, with the same error.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read`](Self::read).
+    pub fn read_str<'t, T: AsRef<[u8]> + ?Sized>(
+        &self,
+        text: &'t T,
+    ) -> Result<&'t str, UriTemplateParserError> {
+        let t = text.as_ref();
+        self.checked(t)?;
+        Ok(judged_str(t))
+    }
+
+    /// What [`read_str`](Self::read_str) answers, or `None` where it refuses.
+    #[must_use]
+    pub fn try_read_str<'t, T: AsRef<[u8]> + ?Sized>(&self, text: &'t T) -> Option<&'t str> {
+        let t = text.as_ref();
+        self.judge(t, &mut Names::Count(0)).ok()?;
+        Some(judged_str(t))
+    }
+
+    /// Reads the text and answers what the caller's function makes of the text as given and the
+    /// template's level, 1 to 4. The function is called once, after the text is judged by every
+    /// option, and never for a text refused.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read`](Self::read).
+    pub fn read_value<'t, V, T: AsRef<[u8]> + ?Sized>(
+        &self,
+        text: &'t T,
+        value: impl FnOnce(&'t str, u8) -> V,
+    ) -> Result<V, UriTemplateParserError> {
+        let t = text.as_ref();
+        let level = self.checked(t)?;
+        Ok(value(judged_str(t), level))
+    }
+
+    /// What [`read_value`](Self::read_value) answers, or `None` where it refuses. It calls the
+    /// function only for a text it reads.
+    pub fn try_read_value<'t, V, T: AsRef<[u8]> + ?Sized>(
+        &self,
+        text: &'t T,
+        value: impl FnOnce(&'t str, u8) -> V,
+    ) -> Option<V> {
+        let t = text.as_ref();
+        let level = self.judge(t, &mut Names::Count(0)).ok()?;
+        Some(value(judged_str(t), level))
+    }
+
+    /// Whether [`read`](Self::read) reads the text. It makes no error and allocates nothing.
     #[must_use]
     pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
-        self.read(text.as_ref(), &mut Names::Count(0)).is_ok()
+        self.judge(text.as_ref(), &mut Names::Count(0)).is_ok()
     }
 
-    fn read(&self, t: &[u8], names: &mut Names) -> Result<u8, UriTemplateParserError> {
-        if let Some(constraint) = self.length_violation(t) {
-            let bound = match constraint {
-                UriTemplateConstraint::MinLength => self.min_length,
-                _ => Some(self.max_length.unwrap_or(MAX_LENGTH)),
-            };
-            return Err(UriTemplateParserError::Constraint { constraint, bound });
-        }
-        let level = scan(t, names)
-            .map_err(|(reason, index)| UriTemplateParserError::Syntax { reason, index })?;
-        match self.level_violation(level) {
-            Some(constraint) => Err(UriTemplateParserError::Constraint {
-                constraint,
-                bound: None,
-            }),
-            None => Ok(level),
-        }
+    /// Appends the template's text, which the format's [`read`](Self::read) gives back as an
+    /// equal template, where the read reads it.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read`](Self::read) of the template's text, which a template read under wider
+    /// options may give. Nothing is appended.
+    pub fn write<S: Sink>(
+        &self,
+        sink: &mut S,
+        template: &UriTemplate,
+    ) -> Result<(), UriTemplateParserError> {
+        self.write_str(sink, &template.text)
     }
 
-    /// The option that a length breaks, `min_length` first, in code points. A text of `n` octets is
-    /// of `n / 4` to `n` code points, so the length settles most texts and the rest is read no
-    /// further than the limit.
-    fn length_violation(&self, text: &[u8]) -> Option<UriTemplateConstraint> {
-        if self
-            .min_length
-            .is_some_and(|least| is_shorter_than_code_points_bytes(text, least))
-        {
-            Some(UriTemplateConstraint::MinLength)
-        } else if is_longer_than_code_points_bytes(text, self.max_length.unwrap_or(MAX_LENGTH)) {
-            Some(UriTemplateConstraint::MaxLength)
-        } else {
-            None
-        }
+    /// Appends the text as it is, where [`read_str`](Self::read_str) reads it, so that a text read
+    /// and written goes both ways unchanged under every option. A template's parts are its text.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read`](Self::read) of the text. Nothing is appended.
+    pub fn write_str<S: Sink>(
+        &self,
+        sink: &mut S,
+        text: &str,
+    ) -> Result<(), UriTemplateParserError> {
+        self.checked(text.as_bytes())?;
+        sink.append(text);
+        Ok(())
     }
 
-    fn level_violation(&self, level: u8) -> Option<UriTemplateConstraint> {
-        if self.max_level.is_some_and(|most| level > most) {
-            Some(UriTemplateConstraint::MaxLevel)
-        } else {
-            None
-        }
-    }
-
-    /// The option that a template breaks, or none. It judges the level and not the length, which
-    /// is a text's. A template that [`parse`](Self::parse) of this parser reads breaks none.
+    /// Whether [`write`](Self::write) writes the template. It spells nothing.
     #[must_use]
-    pub fn violation(&self, template: &UriTemplate) -> Option<UriTemplateConstraint> {
-        self.level_violation(template.level)
+    pub fn is_writable(&self, template: &UriTemplate) -> bool {
+        self.is_valid(&*template.text)
+    }
+
+    /// Whether [`write_str`](Self::write_str) writes the text, which is where
+    /// [`is_valid`](Self::is_valid) is true.
+    #[must_use]
+    pub fn is_writable_str(&self, text: &str) -> bool {
+        self.is_valid(text)
     }
 }
 
-impl UriTemplateParserBuilder {
+/// A figure of the options as a count of code points to judge by: every figure is at most 65,536.
+fn figure(bound: u64) -> usize {
+    usize::try_from(bound).unwrap_or(usize::MAX)
+}
+
+impl Default for UriTemplateFormat {
+    /// [`UriTemplateFormat::STANDARD`].
+    fn default() -> Self {
+        Self::STANDARD
+    }
+}
+
+impl UriTemplateFormatBuilder {
     /// Admits a text of at least this many code points.
-    pub const fn min_length(mut self, code_points: usize) -> Self {
-        self.parser.min_length = Some(code_points);
+    pub const fn min_length(mut self, code_points: u64) -> Self {
+        self.min_length = Some(code_points);
         self
     }
 
     /// Admits a text of at most this many code points, which is 0 to 65,536.
-    pub const fn max_length(mut self, code_points: usize) -> Self {
-        self.parser.max_length = Some(code_points);
+    pub const fn max_length(mut self, code_points: u64) -> Self {
+        self.max_length = Some(code_points);
         self
     }
 
     /// Admits a template of at most this level, which is 1 to 4.
     pub const fn max_level(mut self, level: u8) -> Self {
-        self.parser.max_level = Some(level);
+        self.max_level = Some(level);
         self
     }
 
-    /// Makes the parser.
+    /// Makes the format.
     ///
     /// # Errors
     ///
-    /// Options make no parser in the cases that [`UriTemplateParser`] lists. The error says which,
+    /// Options make no format in the cases that [`UriTemplateFormat`] lists. The error says which,
     /// and names the first it finds, in this order: `max_length`, `min_length`, `max_level`.
-    pub const fn build(self) -> Result<UriTemplateParser, BuildError> {
-        let parser = self.parser;
-        let max = match parser.max_length {
+    pub const fn build(self) -> Result<UriTemplateFormat, BuildError> {
+        let max = match self.max_length {
             Some(max) => max,
             None => MAX_LENGTH,
         };
         if max > UPPER_BOUND {
             return Err(BuildError("max_length is above 65536, the most there is"));
         }
-        if let Some(min) = parser.min_length {
-            if min > max {
-                return Err(BuildError("min_length is above max_length"));
-            }
+        let min = match self.min_length {
+            Some(min) => min,
+            None => 0,
+        };
+        if min > max {
+            return Err(BuildError("min_length is above max_length"));
         }
-        if let Some(level) = parser.max_level {
-            if level < 1 || level > 4 {
-                return Err(BuildError("max_level is outside 1 to 4"));
-            }
+        let level = match self.max_level {
+            Some(level) => level,
+            None => 4,
+        };
+        if level < 1 || level > 4 {
+            return Err(BuildError("max_level is outside 1 to 4"));
         }
-        Ok(UriTemplateParser {
-            min_length: match parser.min_length {
-                Some(0) => None,
-                other => other,
-            },
-            max_length: match parser.max_length {
-                Some(MAX_LENGTH) => None,
-                other => other,
-            },
-            max_level: match parser.max_level {
-                Some(4) => None,
-                other => other,
-            },
+        Ok(UriTemplateFormat {
+            min_length: min,
+            max_length: max,
+            max_level: level,
         })
     }
 }

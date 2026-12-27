@@ -10,16 +10,16 @@ use std::str::FromStr;
 use ltr8_internet::{
     AddressConstraint, AddressParserError, AddressReason, BuildError, EuiError, EuiFormat,
     EuiFormatBuilder, EuiReason, EuiWidth, ExpansionError, ExpansionReason, Host, HostError,
-    HostKind, HostName, HostNameConstraint, HostNameParser, HostNameParserBuilder,
-    HostNameParserError, HostNameReason, HostPort, HostPortConstraint, HostPortParser,
-    HostPortParserBuilder, HostPortParserError, HostPortReason, HostReason, IdnaProperty,
+    HostFormat, HostKind, HostName, HostNameConstraint, HostNameFormat, HostNameFormatBuilder,
+    HostNameParserError, HostNameReason, HostParts, HostPort, HostPortConstraint, HostPortFormat,
+    HostPortFormatBuilder, HostPortParserError, HostPortReason, HostReason, IdnaProperty,
     Ipv4AddressFormat, Ipv4AddressFormatBuilder, Ipv4Network, Ipv4NetworkFormat,
     Ipv4NetworkFormatBuilder, Ipv6AddressFormat, Ipv6AddressFormatBuilder, Ipv6Network,
-    Ipv6NetworkFormat, Ipv6NetworkFormatBuilder, Iri, IriConstraint, IriParser, IriParserBuilder,
-    IriParserError, IriReason, Mailbox, MailboxConstraint, MailboxParser, MailboxParserBuilder,
-    MailboxParserError, MailboxReason, NetworkConstraint, NetworkParserError, NetworkReason,
-    PrefixLengthError, PunycodeError, PunycodeReason, UnwritableReason, UriTemplate,
-    UriTemplateConstraint, UriTemplateParser, UriTemplateParserBuilder, UriTemplateParserError,
+    Ipv6NetworkFormat, Ipv6NetworkFormatBuilder, Iri, IriConstraint, IriFormat, IriFormatBuilder,
+    IriGrammar, IriParserError, IriParts, IriReason, Mailbox, MailboxConstraint, MailboxFormat,
+    MailboxFormatBuilder, MailboxParserError, MailboxReason, NetworkConstraint, NetworkParserError,
+    NetworkReason, PrefixLengthError, PunycodeError, PunycodeReason, UnwritableReason, UriTemplate,
+    UriTemplateConstraint, UriTemplateFormat, UriTemplateFormatBuilder, UriTemplateParserError,
     UriTemplateReason, Value, Variables,
 };
 
@@ -28,21 +28,25 @@ fn everywhere<T: Send + Sync + Unpin + UnwindSafe + RefUnwindSafe + Debug>() {}
 #[test]
 fn the_types_are_send_sync_unwind_safe_and_debug() {
     everywhere::<HostName>();
-    everywhere::<HostNameParser>();
-    everywhere::<HostNameParserBuilder>();
+    everywhere::<HostNameFormat>();
+    everywhere::<HostNameFormatBuilder>();
     everywhere::<Host>();
+    everywhere::<HostFormat>();
+    everywhere::<HostParts<'static>>();
     everywhere::<HostPort>();
-    everywhere::<HostPortParser>();
-    everywhere::<HostPortParserBuilder>();
+    everywhere::<HostPortFormat>();
+    everywhere::<HostPortFormatBuilder>();
     everywhere::<Mailbox>();
-    everywhere::<MailboxParser>();
-    everywhere::<MailboxParserBuilder>();
+    everywhere::<MailboxFormat>();
+    everywhere::<MailboxFormatBuilder>();
     everywhere::<Iri>();
-    everywhere::<IriParser>();
-    everywhere::<IriParserBuilder>();
+    everywhere::<IriFormat>();
+    everywhere::<IriFormatBuilder>();
+    everywhere::<IriGrammar>();
+    everywhere::<IriParts>();
     everywhere::<UriTemplate>();
-    everywhere::<UriTemplateParser>();
-    everywhere::<UriTemplateParserBuilder>();
+    everywhere::<UriTemplateFormat>();
+    everywhere::<UriTemplateFormatBuilder>();
     everywhere::<Variables<'static>>();
     everywhere::<Value>();
     everywhere::<Ipv4Network>();
@@ -104,22 +108,26 @@ fn every_refusal_and_reason_is_copy_eq_and_hash() {
     copy_eq_hash::<PrefixLengthError>();
     copy_eq_hash::<HostKind>();
     copy_eq_hash::<IdnaProperty>();
+    copy_eq_hash::<HostParts<'static>>();
+    copy_eq_hash::<IriParts>();
+    copy_eq_hash::<IriGrammar>();
 }
 
 #[test]
-fn a_parser_that_holds_no_list_is_copy_and_one_that_holds_one_is_clone() {
+fn a_format_that_holds_no_list_is_copy_and_one_that_holds_one_is_clone() {
     copy_eq_hash::<EuiFormat>();
     copy_eq_hash::<EuiFormatBuilder>();
-    copy_eq_hash::<HostNameParser>();
-    copy_eq_hash::<HostPortParser>();
-    copy_eq_hash::<MailboxParser>();
-    copy_eq_hash::<UriTemplateParser>();
-    copy_eq_hash::<HostNameParserBuilder>();
-    copy_eq_hash::<HostPortParserBuilder>();
-    copy_eq_hash::<MailboxParserBuilder>();
-    copy_eq_hash::<UriTemplateParserBuilder>();
+    copy_eq_hash::<HostNameFormat>();
+    copy_eq_hash::<HostFormat>();
+    copy_eq_hash::<HostPortFormat>();
+    copy_eq_hash::<MailboxFormat>();
+    copy_eq_hash::<UriTemplateFormat>();
+    copy_eq_hash::<HostNameFormatBuilder>();
+    copy_eq_hash::<HostPortFormatBuilder>();
+    copy_eq_hash::<MailboxFormatBuilder>();
+    copy_eq_hash::<UriTemplateFormatBuilder>();
     fn clone_eq_hash<T: Clone + Eq + Hash>() {}
-    clone_eq_hash::<IriParser>();
+    clone_eq_hash::<IriFormat>();
     clone_eq_hash::<Ipv4AddressFormat>();
     clone_eq_hash::<Ipv6AddressFormat>();
     clone_eq_hash::<Ipv4NetworkFormat>();
@@ -167,17 +175,18 @@ fn a_value_is_a_value_that_is_written_and_read() {
 /// `str`, from octets and from an owned text, and a question of whether gives a `bool`.
 #[test]
 fn a_read_gives_the_value_or_the_error_itself() {
-    let _: Result<HostName, HostNameParserError> = HostName::parse("a");
-    let _: Result<HostName, HostNameParserError> = HostName::parse(b"a");
-    let _: Result<HostName, HostNameParserError> = HostName::parse(&String::from("a"));
-    let _: Result<HostName, HostNameParserError> = HostName::parse(&vec![b'a']);
+    let _: Result<HostName, HostNameParserError> = HostNameFormat::STANDARD.read("a");
+    let _: Result<HostName, HostNameParserError> = HostNameFormat::STANDARD.read(b"a");
+    let _: Result<HostName, HostNameParserError> =
+        HostNameFormat::STANDARD.read(&String::from("a"));
+    let _: Result<HostName, HostNameParserError> = HostNameFormat::STANDARD.read(&vec![b'a']);
     let _: Result<HostName, HostNameParserError> = "a".parse::<HostName>();
-    let _: Result<Host, HostError> = Host::parse("a");
-    let _: Result<HostPort, HostPortParserError> = HostPort::parse("a:1");
-    let _: Result<Mailbox, MailboxParserError> = Mailbox::parse("a@b");
-    let _: Result<Iri, IriParserError> = Iri::parse_uri("a");
-    let _: Result<Iri, IriParserError> = Iri::parse_iri("a");
-    let _: Result<UriTemplate, UriTemplateParserError> = UriTemplate::parse("a");
+    let _: Result<Host, HostError> = HostFormat::STANDARD.read("a");
+    let _: Result<HostPort, HostPortParserError> = HostPortFormat::STANDARD.read("a:1");
+    let _: Result<Mailbox, MailboxParserError> = MailboxFormat::STANDARD.read("a@b");
+    let _: Result<Iri, IriParserError> = IriFormat::new(IriGrammar::Uri).read("a");
+    let _: Result<Iri, IriParserError> = IriFormat::STANDARD.read("a");
+    let _: Result<UriTemplate, UriTemplateParserError> = UriTemplateFormat::STANDARD.read("a");
     let _: Result<std::net::Ipv4Addr, AddressParserError> =
         Ipv4AddressFormat::STANDARD.read("1.2.3.4");
     let _: Result<std::net::Ipv6Addr, AddressParserError> = Ipv6AddressFormat::STANDARD.read("::");
@@ -198,12 +207,34 @@ fn a_read_gives_the_value_or_the_error_itself() {
     let _: Result<(), NetworkParserError> =
         Ipv6NetworkFormat::STANDARD.write_parts(&mut Vec::new(), 0, 0);
     let _: Result<(), EuiError> = EuiFormat::STANDARD.write(&mut Vec::new(), &[0; 6]);
-    let _: bool = HostName::is_valid("a");
-    let _: bool = Iri::is_uri("a");
-    let _: bool = HostNameParser::ANY.is_valid(b"a");
-    let _: Option<HostNameConstraint> =
-        HostNameParser::ANY.violation(&HostName::parse("a").unwrap());
-    let _: Option<IriConstraint> = IriParser::URI.violation(&Iri::parse_uri("a").unwrap());
+    let _: bool = HostNameFormat::STANDARD.is_valid("a");
+    let _: bool = IriFormat::new(IriGrammar::Uri).is_valid("a");
+    let _: bool = HostNameFormat::STANDARD.is_valid(b"a");
+    let _: bool =
+        HostNameFormat::STANDARD.is_writable(&HostNameFormat::STANDARD.read("a").unwrap());
+    let _: Result<(), IriParserError> = IriFormat::new(IriGrammar::Uri).write(
+        &mut String::new(),
+        &IriFormat::new(IriGrammar::Uri).read("a").unwrap(),
+    );
+    let _: Result<(), HostError> =
+        HostFormat::STANDARD.write_parts(&mut Vec::new(), HostParts::Ipv4(0));
+    let _: Result<(), HostPortParserError> =
+        HostPortFormat::STANDARD.write_parts(&mut String::new(), HostParts::Ipv6(1), Some(80));
+    let _: Result<(), MailboxParserError> =
+        MailboxFormat::STANDARD.write_str(&mut String::new(), "a@b");
+    let _: Result<(), UriTemplateParserError> =
+        UriTemplateFormat::STANDARD.write_str(&mut Vec::new(), "{a}");
+    let _: Result<&str, HostNameParserError> = HostNameFormat::STANDARD.read_str("a");
+    let _: Result<bool, HostNameParserError> =
+        HostNameFormat::STANDARD.read_value("a", |_, idn| idn);
+    let _: Result<u8, HostError> = HostFormat::STANDARD.read_value("a", |_| 0);
+    let _: Result<Option<u16>, HostPortParserError> =
+        HostPortFormat::STANDARD.read_value("a:1", |_, port| port);
+    let _: Result<usize, MailboxParserError> =
+        MailboxFormat::STANDARD.read_value("a@b", |_, at| at);
+    let _: Result<IriParts, IriParserError> = IriFormat::STANDARD.read_value("a", |_, parts| parts);
+    let _: Result<u8, UriTemplateParserError> =
+        UriTemplateFormat::STANDARD.read_value("a", |_, level| level);
     // The addresses are the host's own types.
     let _: std::net::Ipv4Addr = Ipv4Network::parse("1.2.3.4/8").unwrap().address();
     let _: std::net::Ipv6Addr = Ipv6Network::parse("::/8").unwrap().address();
@@ -213,7 +244,9 @@ fn a_read_gives_the_value_or_the_error_itself() {
 /// A reference's parts are slices of its text, and a template's names are slices of its.
 #[test]
 fn the_parts_of_a_value_are_borrowed_from_it() {
-    let iri = Iri::parse_uri("http://u@h:80/p?q#f").unwrap();
+    let iri = IriFormat::new(IriGrammar::Uri)
+        .read("http://u@h:80/p?q#f")
+        .unwrap();
     let _: Option<&str> = iri.scheme();
     let _: Option<&str> = iri.userinfo();
     let _: Option<&str> = iri.host();
@@ -223,7 +256,7 @@ fn the_parts_of_a_value_are_borrowed_from_it() {
     let _: Option<&str> = iri.query();
     let _: Option<&str> = iri.fragment();
     let _: &str = iri.as_ref();
-    let template = UriTemplate::parse("{a}{b}").unwrap();
+    let template = UriTemplateFormat::STANDARD.read("{a}{b}").unwrap();
     let mut names: Variables<'_> = template.variables();
     assert_eq!(names.len(), 2);
     assert_eq!(names.next(), Some("a"));
@@ -232,14 +265,15 @@ fn the_parts_of_a_value_are_borrowed_from_it() {
     assert_eq!(names.next(), None);
 }
 
-/// A parser that holds no list is made in a `const`, and the options that make one are named in
+/// A format that holds no list is made in a `const`, and the options that make one are named in
 /// the order of a builder's methods.
 #[test]
-fn a_parser_of_no_list_is_a_constant() {
-    const HOST: HostNameParser = HostNameParser::ANY;
-    const PORT: HostPortParser = HostPortParser::ANY;
-    const MAILBOX: MailboxParser = MailboxParser::ANY;
-    const TEMPLATE: UriTemplateParser = UriTemplateParser::ANY;
+fn a_format_of_no_list_is_a_constant() {
+    const HOST: HostNameFormat = HostNameFormat::STANDARD;
+    const ANY_HOST: HostFormat = HostFormat::STANDARD;
+    const PORT: HostPortFormat = HostPortFormat::STANDARD;
+    const MAILBOX: MailboxFormat = MailboxFormat::STANDARD;
+    const TEMPLATE: UriTemplateFormat = UriTemplateFormat::STANDARD;
     const ADDRESS: Ipv4AddressFormat = Ipv4AddressFormat::STANDARD;
     const NETWORK: Ipv6NetworkFormat = Ipv6NetworkFormat::STANDARD;
     const EUI: EuiFormat = match EuiFormat::builder().width(EuiWidth::Eui64).build() {
@@ -250,12 +284,13 @@ fn a_parser_of_no_list_is_a_constant() {
     assert!(EUI.is_valid("00-00-00-00-00-00-00-00"));
     assert!(
         HOST.is_valid("a")
+            && ANY_HOST.is_valid("::1")
             && PORT.is_valid("a")
             && MAILBOX.is_valid("a@b")
             && TEMPLATE.is_valid("a")
     );
     let built = const {
-        HostPortParser::builder()
+        HostPortFormat::builder()
             .min_port(1)
             .max_port(2)
             .allow_no_port(false)

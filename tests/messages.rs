@@ -4,12 +4,12 @@ use std::collections::BTreeSet;
 use std::error::Error;
 
 use ltr8_internet::{
-    AddressConstraint, AddressReason, EuiFormat, EuiReason, EuiWidth, ExpansionReason, HostName,
-    HostNameConstraint, HostNameReason, HostPort, HostPortConstraint, HostReason,
-    Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat, Ipv6AddressFormat, Ipv6NetworkFormat, Iri,
-    IriConstraint, IriReason, Mailbox, MailboxConstraint, MailboxReason, NetworkConstraint,
-    NetworkReason, PunycodeReason, UnwritableReason, UriTemplate, UriTemplateConstraint,
-    UriTemplateReason, decode_punycode,
+    AddressConstraint, AddressReason, EuiFormat, EuiReason, EuiWidth, ExpansionReason,
+    HostNameConstraint, HostNameFormat, HostNameReason, HostPortConstraint, HostPortFormat,
+    HostReason, Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat, Ipv6AddressFormat,
+    Ipv6NetworkFormat, IriConstraint, IriFormat, IriGrammar, IriReason, MailboxConstraint,
+    MailboxFormat, MailboxReason, NetworkConstraint, NetworkReason, PunycodeReason,
+    UnwritableReason, UriTemplateConstraint, UriTemplateFormat, UriTemplateReason, decode_punycode,
 };
 
 /// A marker that no message of the library holds, and that every text below does.
@@ -72,13 +72,13 @@ fn a_refusal_shows_nothing_of_the_text() {
                 }
             };
         }
-        check!(HostName::parse(text), "host name");
-        check!(ltr8_internet::Host::parse(text), "host");
-        check!(HostPort::parse(text), "host and port");
-        check!(Mailbox::parse(text), "mailbox");
-        check!(Iri::parse_uri(text), "URI");
-        check!(Iri::parse_iri(text), "IRI");
-        check!(UriTemplate::parse(text), "template");
+        check!(HostNameFormat::STANDARD.read(text), "host name");
+        check!(ltr8_internet::HostFormat::STANDARD.read(text), "host");
+        check!(HostPortFormat::STANDARD.read(text), "host and port");
+        check!(MailboxFormat::STANDARD.read(text), "mailbox");
+        check!(IriFormat::new(IriGrammar::Uri).read(text), "URI");
+        check!(IriFormat::STANDARD.read(text), "IRI");
+        check!(UriTemplateFormat::STANDARD.read(text), "template");
         check!(Ipv4AddressFormat::STANDARD.read(text), "IPv4");
         check!(Ipv6AddressFormat::STANDARD.read(text), "IPv6");
         check!(Ipv4Network::parse(text), "network");
@@ -95,20 +95,21 @@ fn a_refusal_shows_nothing_of_the_text() {
         check!(EuiFormat::new(EuiWidth::Eui64).read_u64(text), "EUI-64");
         check!(decode_punycode(text), "Punycode");
         check!(
-            ltr8_internet::MailboxParser::builder()
+            ltr8_internet::MailboxFormat::builder()
                 .allow_dot_atom_domain(true)
                 .max_length(10)
                 .build()
                 .unwrap()
-                .parse(text),
+                .read(text),
             "mailbox of a length"
         );
         check!(
-            ltr8_internet::IriParser::uri_builder()
+            ltr8_internet::IriFormat::builder()
+                .grammar(IriGrammar::Uri)
                 .schemes(&["z"])
                 .build()
                 .unwrap()
-                .parse(text),
+                .read(text),
             "URI of a scheme"
         );
     }
@@ -152,12 +153,12 @@ fn a_refusal_of_ill_formed_octets_shows_nothing_of_them() {
                 }
             };
         }
-        check!(HostName::parse(text));
-        check!(HostPort::parse(text));
-        check!(Mailbox::parse(text));
-        check!(Iri::parse_uri(text));
-        check!(Iri::parse_iri(text));
-        check!(UriTemplate::parse(text));
+        check!(HostNameFormat::STANDARD.read(text));
+        check!(HostPortFormat::STANDARD.read(text));
+        check!(MailboxFormat::STANDARD.read(text));
+        check!(IriFormat::new(IriGrammar::Uri).read(text));
+        check!(IriFormat::STANDARD.read(text));
+        check!(UriTemplateFormat::STANDARD.read(text));
         check!(decode_punycode(text));
         check!(Ipv4AddressFormat::STANDARD.read(text));
         check!(Ipv6NetworkFormat::STANDARD.read(text));
@@ -213,51 +214,95 @@ fn a_refusal_says_its_reason_and_its_place() {
         .write(&mut String::new(), std::net::Ipv4Addr::LOCALHOST)
         .unwrap_err();
     assert_eq!(error.to_string(), "the within option refuses it");
-    let error = HostName::parse("a..b").unwrap_err();
+    let error = HostNameFormat::STANDARD.read("a..b").unwrap_err();
     assert_eq!(error.to_string(), "an empty label, at byte 2");
-    let error = HostName::parse(&"a".repeat(254)).unwrap_err();
+    let error = HostNameFormat::STANDARD.read(&"a".repeat(254)).unwrap_err();
     assert_eq!(
         error.to_string(),
         "a label of more than 63 octets as an A-label, at byte 0"
     );
-    let error = HostName::parse(
-        &[
-            "a".repeat(63),
-            "b".repeat(63),
-            "c".repeat(63),
-            "d".repeat(62),
-        ]
-        .join("."),
-    )
-    .unwrap_err();
+    let error = HostNameFormat::STANDARD
+        .read(
+            &[
+                "a".repeat(63),
+                "b".repeat(63),
+                "c".repeat(63),
+                "d".repeat(62),
+            ]
+            .join("."),
+        )
+        .unwrap_err();
     // 63 + 1 + 63 + 1 + 63 + 1 + 62 = 254 octets as A-labels.
     assert_eq!(
         error.to_string(),
         "a name of more than 253 octets as A-labels"
     );
-    let error = HostName::parse("\u{e9}.example");
+    let error = HostNameFormat::STANDARD.read("\u{e9}.example");
     assert!(error.is_ok());
-    let error = ltr8_internet::HostNameParser::builder()
+    let error = ltr8_internet::HostNameFormat::builder()
         .allow_idn(false)
         .build()
         .unwrap()
-        .parse("\u{e9}.example")
+        .read("\u{e9}.example")
         .unwrap_err();
     assert_eq!(error.to_string(), "the allow_idn option refuses it");
-    let error = Iri::parse_uri("http://h:80x").unwrap_err();
+    let error = IriFormat::new(IriGrammar::Uri)
+        .read("http://h:80x")
+        .unwrap_err();
     assert_eq!(
         error.to_string(),
         "a port that holds a character that is no digit, at byte 11"
     );
-    let error = Mailbox::parse("a@").unwrap_err();
+    let error = MailboxFormat::STANDARD.read("a@").unwrap_err();
     assert_eq!(error.to_string(), "an empty domain, at byte 2");
-    let error = UriTemplate::parse("{a").unwrap_err();
+    let error = UriTemplateFormat::STANDARD.read("{a").unwrap_err();
     assert_eq!(
         error.to_string(),
         "an expression that is not closed, at byte 0"
     );
-    let error = HostPort::parse("a:70000").unwrap_err();
+    let error = HostPortFormat::STANDARD.read("a:70000").unwrap_err();
     assert_eq!(error.to_string(), "a port above 65535, at byte 2");
+    // A bound on a port or a level says its option, and its figure is data alone.
+    let error = HostPortFormat::builder()
+        .min_port(1000)
+        .build()
+        .unwrap()
+        .read("a:80")
+        .unwrap_err();
+    assert_eq!(error.to_string(), "the min_port option refuses it");
+    assert_eq!(
+        format!("{error:?}"),
+        "Bound { constraint: MinPort, bound: 1000 }"
+    );
+    let error = HostPortFormat::builder()
+        .allow_no_port(false)
+        .build()
+        .unwrap()
+        .read("a")
+        .unwrap_err();
+    assert_eq!(error.to_string(), "the allow_no_port option refuses it");
+    let error = UriTemplateFormat::builder()
+        .max_level(1)
+        .build()
+        .unwrap()
+        .read("{+a}")
+        .unwrap_err();
+    assert_eq!(error.to_string(), "the max_level option refuses it");
+    assert_eq!(
+        format!("{error:?}"),
+        "Bound { constraint: MaxLevel, bound: 1 }"
+    );
+    let error = IriFormat::builder()
+        .schemes(&["https"])
+        .build()
+        .unwrap()
+        .read("ftp://a")
+        .unwrap_err();
+    assert_eq!(error.to_string(), "the schemes option refuses it");
+    assert_eq!(
+        format!("{error:?}"),
+        "Constraint { constraint: Schemes, scheme_end: Some(3) }"
+    );
     let error = decode_punycode("a-\u{e9}").unwrap_err();
     assert_eq!(
         error.to_string(),
@@ -324,23 +369,49 @@ fn every_reason_and_every_option_has_a_name_of_its_own() {
 
 #[test]
 fn a_length_refusal_says_code_points_and_names_no_place() {
-    let parser = ltr8_internet::IriParser::iri_builder()
+    let format = ltr8_internet::IriFormat::builder()
         .max_length(10)
         .build()
         .unwrap();
     assert_eq!(
-        parser
-            .parse("http://example.com/abc")
+        format
+            .read("http://example.com/abc")
             .unwrap_err()
             .to_string(),
         "more code points than the max_length option admits"
     );
-    let parser = ltr8_internet::IriParser::iri_builder()
+    let format = ltr8_internet::IriFormat::builder()
         .min_length(30)
         .build()
         .unwrap();
     assert_eq!(
-        parser.parse("http://e.com/").unwrap_err().to_string(),
+        format.read("http://e.com/").unwrap_err().to_string(),
         "fewer code points than the min_length option admits"
+    );
+    let error = format.read("http://e.com/").unwrap_err();
+    assert_eq!(
+        format!("{error:?}"),
+        "Length { constraint: MinLength, count: 13, bound: 30 }"
+    );
+    let error = MailboxFormat::builder()
+        .allow_dot_atom_domain(true)
+        .max_length(3)
+        .build()
+        .unwrap()
+        .read("a@bc")
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "more code points than the max_length option admits"
+    );
+    let error = UriTemplateFormat::builder()
+        .max_length(3)
+        .build()
+        .unwrap()
+        .read("{ab}")
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "more code points than the max_length option admits"
     );
 }

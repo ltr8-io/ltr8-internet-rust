@@ -2,10 +2,10 @@
 //! a caller may raise it to, and what a limit is made of.
 
 use ltr8_internet::{
-    HostName, HostNameParserError, HostNameReason, Iri, IriConstraint, IriParser, IriParserError,
-    Mailbox, MailboxConstraint, MailboxParser, MailboxParserError, PunycodeError, PunycodeLimit,
-    UriTemplate, UriTemplateConstraint, UriTemplateParser, UriTemplateParserError, decode_punycode,
-    encode_punycode,
+    HostNameFormat, HostNameParserError, HostNameReason, IriConstraint, IriFormat, IriGrammar,
+    IriParserError, MailboxConstraint, MailboxFormat, MailboxParserError, PunycodeError,
+    PunycodeLimit, UriTemplateConstraint, UriTemplateFormat, UriTemplateParserError,
+    decode_punycode, encode_punycode,
 };
 
 /// A reference of exactly this many octets, which is a path of one letter.
@@ -15,42 +15,47 @@ fn reference(length: usize) -> String {
 
 #[test]
 fn a_reference_is_read_to_8192_code_points_and_to_65536_where_a_caller_raises_it() {
-    for read in [Iri::parse_uri, Iri::parse_iri] {
-        assert!(read(&reference(8192)).is_ok());
+    for format in [IriFormat::new(IriGrammar::Uri), IriFormat::STANDARD] {
+        assert!(format.read(&reference(8192)).is_ok());
         assert!(matches!(
-            read(&reference(8193)),
-            Err(IriParserError::Constraint {
+            format.read(&reference(8193)),
+            Err(IriParserError::Length {
                 constraint: IriConstraint::MaxLength,
                 ..
             })
         ));
     }
-    let raised = IriParser::uri_builder().max_length(65536).build().unwrap();
+    let raised = IriFormat::builder()
+        .grammar(IriGrammar::Uri)
+        .max_length(65536)
+        .build()
+        .unwrap();
     assert!(raised.is_valid(&reference(65536)));
     assert!(!raised.is_valid(&reference(65537)));
-    assert!(IriParser::uri_builder().max_length(65537).build().is_err());
     assert!(
-        IriParser::iri_builder()
-            .max_length(usize::MAX)
+        IriFormat::builder()
+            .grammar(IriGrammar::Uri)
+            .max_length(65537)
             .build()
             .is_err()
     );
+    assert!(IriFormat::builder().max_length(u64::MAX).build().is_err());
     // A length is of the text as written, in code points: at 8,192, one under and one over, with
     // characters of two, three and four octets.
     for unit in ["\u{e9}", "\u{20ac}", "\u{1f600}"] {
         for (count, fits) in [(8191, true), (8192, true), (8193, false)] {
             let text = format!("s:/{}", unit.repeat(count - 3));
             assert_eq!(
-                IriParser::IRI.is_valid(&text),
+                IriFormat::STANDARD.is_valid(&text),
                 fits,
                 "{} octets of {unit}",
                 text.len()
             );
-            let verdict = IriParser::IRI.parse(&text);
+            let verdict = IriFormat::STANDARD.read(&text);
             assert_eq!(
                 matches!(
                     verdict,
-                    Err(IriParserError::Constraint {
+                    Err(IriParserError::Length {
                         constraint: IriConstraint::MaxLength,
                         ..
                     })
@@ -69,11 +74,11 @@ fn a_reference_is_read_to_8192_code_points_and_to_65536_where_a_caller_raises_it
         text
     };
     for bad in [&[0xE2u8, 0x82][..], &[0xF0, 0x9F, 0x98]] {
-        let at = IriParser::IRI.parse(&ill_formed(bad, 8192));
+        let at = IriFormat::STANDARD.read(&ill_formed(bad, 8192));
         assert!(
             !matches!(
                 at,
-                Err(IriParserError::Constraint {
+                Err(IriParserError::Length {
                     constraint: IriConstraint::MaxLength,
                     ..
                 })
@@ -81,20 +86,20 @@ fn a_reference_is_read_to_8192_code_points_and_to_65536_where_a_caller_raises_it
             "{bad:02x?} at 8192"
         );
         assert!(matches!(
-            IriParser::IRI.parse(&ill_formed(bad, 8193)),
-            Err(IriParserError::Constraint {
+            IriFormat::STANDARD.read(&ill_formed(bad, 8193)),
+            Err(IriParserError::Length {
                 constraint: IriConstraint::MaxLength,
                 ..
             })
         ));
     }
     // The least is of code points too: three of two octets are not shorter than 3.
-    let least = IriParser::iri_builder().min_length(3).build().unwrap();
+    let least = IriFormat::builder().min_length(3).build().unwrap();
     assert!(least.is_valid("\u{e9}\u{e9}\u{e9}"));
     assert!(!least.is_valid("\u{e9}\u{e9}"));
     assert!(matches!(
-        least.parse(&[0xE2u8, 0x82][..]),
-        Err(IriParserError::Constraint {
+        least.read(&[0xE2u8, 0x82][..]),
+        Err(IriParserError::Length {
             constraint: IriConstraint::MinLength,
             ..
         })
@@ -102,26 +107,42 @@ fn a_reference_is_read_to_8192_code_points_and_to_65536_where_a_caller_raises_it
     // A `%C3%A9` is six.
     let encoded = format!("s:/{}", "%C3%A9".repeat(1364));
     assert_eq!(encoded.len(), 3 + 8184);
-    assert!(Iri::is_uri(&encoded));
-    assert!(!Iri::is_uri(&format!("{encoded}%C3%A9")));
+    assert!(IriFormat::new(IriGrammar::Uri).is_valid(&encoded));
+    assert!(!IriFormat::new(IriGrammar::Uri).is_valid(&format!("{encoded}%C3%A9")));
     // The empty text is a reference, and so a maximum of 0 admits it and nothing else.
-    let none = IriParser::uri_builder().max_length(0).build().unwrap();
+    let none = IriFormat::builder()
+        .grammar(IriGrammar::Uri)
+        .max_length(0)
+        .build()
+        .unwrap();
     assert!(none.is_valid(""));
     assert!(!none.is_valid("a"));
-    // A least length refuses a short text, and the least above the greatest makes no parser.
-    let least = IriParser::uri_builder().min_length(5).build().unwrap();
+    // A least length refuses a short text, and the least above the greatest makes no format.
+    let least = IriFormat::builder()
+        .grammar(IriGrammar::Uri)
+        .min_length(5)
+        .build()
+        .unwrap();
     assert!(!least.is_valid("a:b"));
     assert!(least.is_valid("a:bcd"));
-    assert!(IriParser::uri_builder().min_length(8193).build().is_err());
     assert!(
-        IriParser::uri_builder()
+        IriFormat::builder()
+            .grammar(IriGrammar::Uri)
+            .min_length(8193)
+            .build()
+            .is_err()
+    );
+    assert!(
+        IriFormat::builder()
+            .grammar(IriGrammar::Uri)
             .min_length(10)
             .max_length(9)
             .build()
             .is_err()
     );
     assert!(
-        IriParser::uri_builder()
+        IriFormat::builder()
+            .grammar(IriGrammar::Uri)
             .min_length(9)
             .max_length(9)
             .build()
@@ -132,30 +153,30 @@ fn a_reference_is_read_to_8192_code_points_and_to_65536_where_a_caller_raises_it
 #[test]
 fn a_template_is_read_to_8192_code_points_and_to_65536_where_a_caller_raises_it() {
     let template = |length: usize| format!("{{a}}{}", "b".repeat(length - 3));
-    assert!(UriTemplate::parse(&template(8192)).is_ok());
+    assert!(UriTemplateFormat::STANDARD.read(&template(8192)).is_ok());
     assert!(matches!(
-        UriTemplate::parse(&template(8193)),
-        Err(UriTemplateParserError::Constraint {
+        UriTemplateFormat::STANDARD.read(&template(8193)),
+        Err(UriTemplateParserError::Length {
             constraint: UriTemplateConstraint::MaxLength,
             ..
         })
     ));
-    let raised = UriTemplateParser::builder()
+    let raised = UriTemplateFormat::builder()
         .max_length(65536)
         .build()
         .unwrap();
     assert!(raised.is_valid(&template(65536)));
     assert!(!raised.is_valid(&template(65537)));
     assert!(
-        UriTemplateParser::builder()
+        UriTemplateFormat::builder()
             .max_length(65537)
             .build()
             .is_err()
     );
-    let none = UriTemplateParser::builder().max_length(0).build().unwrap();
+    let none = UriTemplateFormat::builder().max_length(0).build().unwrap();
     assert!(none.is_valid("") && !none.is_valid("a"));
     assert!(
-        UriTemplateParser::builder()
+        UriTemplateFormat::builder()
             .min_length(8193)
             .build()
             .is_err()
@@ -163,13 +184,13 @@ fn a_template_is_read_to_8192_code_points_and_to_65536_where_a_caller_raises_it(
     // A length is of code points: 65,536 of four octets are 262,144 octets, and a name starts
     // beyond 16 bits of them.
     let wide = |count: usize| format!("{}{{a}}", "\u{1f600}".repeat(count - 3));
-    let parsed = raised.parse(&wide(65536)).unwrap();
+    let parsed = raised.read(&wide(65536)).unwrap();
     assert_eq!(parsed.variables().collect::<Vec<_>>(), ["a"]);
     assert!(!raised.is_valid(&wide(65537)));
-    assert!(UriTemplate::parse(&wide(8192)).is_ok());
+    assert!(UriTemplateFormat::STANDARD.read(&wide(8192)).is_ok());
     assert!(matches!(
-        UriTemplate::parse(&wide(8193)),
-        Err(UriTemplateParserError::Constraint {
+        UriTemplateFormat::STANDARD.read(&wide(8193)),
+        Err(UriTemplateParserError::Length {
             constraint: UriTemplateConstraint::MaxLength,
             ..
         })
@@ -178,30 +199,30 @@ fn a_template_is_read_to_8192_code_points_and_to_65536_where_a_caller_raises_it(
     // `{a,a,a,...}`.
     let many = format!("{{{}}}", ["a"; 32767].join(","));
     assert_eq!(many.len(), 65535);
-    let parsed = raised.parse(&many).unwrap();
+    let parsed = raised.read(&many).unwrap();
     assert_eq!(parsed.variables().collect::<Vec<_>>(), ["a"]);
     let last = format!("{{{}b}}", "a,".repeat(32766));
-    let parsed = raised.parse(&last).unwrap();
+    let parsed = raised.read(&last).unwrap();
     assert_eq!(parsed.variables().count(), 2);
     assert_eq!(parsed.variables().last(), Some("b"));
 }
 
 #[test]
 fn a_mailbox_of_any_dot_atom_domain_is_read_to_1024_code_points_and_to_8192_raised() {
-    let any = MailboxParser::builder()
+    let any = MailboxFormat::builder()
         .allow_dot_atom_domain(true)
         .build()
         .unwrap();
     let mailbox = |length: usize| format!("a@{}", "b".repeat(length - 2));
     assert!(any.is_valid(&mailbox(1024)));
     assert!(matches!(
-        any.parse(&mailbox(1025)),
-        Err(MailboxParserError::Constraint {
+        any.read(&mailbox(1025)),
+        Err(MailboxParserError::Length {
             constraint: MailboxConstraint::MaxLength,
             ..
         })
     ));
-    let raised = MailboxParser::builder()
+    let raised = MailboxFormat::builder()
         .allow_dot_atom_domain(true)
         .max_length(8192)
         .build()
@@ -209,62 +230,56 @@ fn a_mailbox_of_any_dot_atom_domain_is_read_to_1024_code_points_and_to_8192_rais
     assert!(raised.is_valid(&mailbox(8192)));
     assert!(!raised.is_valid(&mailbox(8193)));
     assert!(
-        MailboxParser::builder()
+        MailboxFormat::builder()
             .allow_dot_atom_domain(true)
             .max_length(8193)
             .build()
             .is_err()
     );
     assert!(
-        MailboxParser::builder()
+        MailboxFormat::builder()
             .allow_dot_atom_domain(true)
             .max_length(0)
             .build()
             .is_err()
     );
     assert!(
-        MailboxParser::builder()
+        MailboxFormat::builder()
             .allow_dot_atom_domain(true)
             .max_length(1)
             .build()
             .is_ok()
     );
-    // A length without the option that reads by it makes no parser, and the standard's own limits
+    // A length without the option that reads by it makes no format, and the standard's own limits
     // bound a mailbox otherwise: 64 octets of local part, and a host name.
-    assert!(MailboxParser::builder().max_length(10).build().is_err());
-    assert!(MailboxParser::builder().min_length(1).build().is_err());
-    assert!(MailboxParser::builder().min_length(0).build().is_err());
+    assert!(MailboxFormat::builder().max_length(10).build().is_err());
+    assert!(MailboxFormat::builder().min_length(1).build().is_err());
+    assert!(MailboxFormat::builder().min_length(0).build().is_err());
     assert!(
-        MailboxParser::builder()
+        MailboxFormat::builder()
             .allow_dot_atom_domain(false)
             .max_length(10)
             .build()
             .is_err()
     );
-    assert!(Mailbox::is_valid(&format!(
-        "{}@example.com",
-        "a".repeat(64)
-    )));
-    assert!(!Mailbox::is_valid(&format!(
-        "{}@example.com",
-        "a".repeat(65)
-    )));
-    let long_local = Mailbox::parse(&format!("{}@example.com", "a".repeat(65)));
+    assert!(MailboxFormat::STANDARD.is_valid(&format!("{}@example.com", "a".repeat(64))));
+    assert!(!MailboxFormat::STANDARD.is_valid(&format!("{}@example.com", "a".repeat(65))));
+    let long_local = MailboxFormat::STANDARD.read(&format!("{}@example.com", "a".repeat(65)));
     assert!(matches!(
         long_local,
         Err(MailboxParserError::Syntax { index: None, .. })
     ));
     // The length is judged first, whatever else is wrong.
     assert!(matches!(
-        any.parse(&format!("@@@{}", "\u{0}".repeat(2000))),
-        Err(MailboxParserError::Constraint {
+        any.read(&format!("@@@{}", "\u{0}".repeat(2000))),
+        Err(MailboxParserError::Length {
             constraint: MailboxConstraint::MaxLength,
             ..
         })
     ));
     // The length is of code points: at 1,024, one under and one over, with characters of two,
     // three and four octets, and a minimum that counts the same.
-    let wide = MailboxParser::builder()
+    let wide = MailboxFormat::builder()
         .allow_dot_atom_domain(true)
         .allow_internationalized(true)
         .min_length(4)
@@ -281,8 +296,8 @@ fn a_mailbox_of_any_dot_atom_domain_is_read_to_1024_code_points_and_to_8192_rais
             );
             assert_eq!(
                 matches!(
-                    wide.parse(&text),
-                    Err(MailboxParserError::Constraint {
+                    wide.read(&text),
+                    Err(MailboxParserError::Length {
                         constraint: MailboxConstraint::MaxLength,
                         ..
                     })
@@ -292,8 +307,8 @@ fn a_mailbox_of_any_dot_atom_domain_is_read_to_1024_code_points_and_to_8192_rais
         }
         // Three code points are fewer than 4, whatever their octets.
         assert!(matches!(
-            wide.parse(&format!("a@{unit}")),
-            Err(MailboxParserError::Constraint {
+            wide.read(&format!("a@{unit}")),
+            Err(MailboxParserError::Length {
                 constraint: MailboxConstraint::MinLength,
                 ..
             })
@@ -303,27 +318,27 @@ fn a_mailbox_of_any_dot_atom_domain_is_read_to_1024_code_points_and_to_8192_rais
     // An ill-formed subpart is one: `a@` and `E2 82` are three code points, and fewer than 4.
     let two = [b'a', b'@', 0xE2, 0x82];
     assert!(matches!(
-        wide.parse(&two[..]),
-        Err(MailboxParserError::Constraint {
+        wide.read(&two[..]),
+        Err(MailboxParserError::Length {
             constraint: MailboxConstraint::MinLength,
             ..
         })
     ));
-    let least = MailboxParser::builder()
+    let least = MailboxFormat::builder()
         .allow_dot_atom_domain(true)
         .min_length(8)
         .build()
         .unwrap();
     assert!(matches!(
-        least.parse("a@b"),
-        Err(MailboxParserError::Constraint {
+        least.read("a@b"),
+        Err(MailboxParserError::Length {
             constraint: MailboxConstraint::MinLength,
             ..
         })
     ));
     assert!(matches!(
-        least.parse("a@@"),
-        Err(MailboxParserError::Constraint {
+        least.read("a@@"),
+        Err(MailboxParserError::Length {
             constraint: MailboxConstraint::MinLength,
             ..
         })
@@ -418,9 +433,9 @@ fn a_host_name_is_held_to_63_octets_a_label_and_253_a_name() {
             .collect::<Vec<_>>()
             .join(".")
     };
-    assert!(HostName::is_valid(&name(&[63])));
+    assert!(HostNameFormat::STANDARD.is_valid(&name(&[63])));
     assert!(matches!(
-        HostName::parse(&name(&[64])),
+        HostNameFormat::STANDARD.read(&name(&[64])),
         Err(HostNameParserError::Syntax {
             reason: HostNameReason::LabelTooLong,
             index: Some(0),
@@ -428,9 +443,9 @@ fn a_host_name_is_held_to_63_octets_a_label_and_253_a_name() {
         })
     ));
     // 63 + 1 + 63 + 1 + 63 + 1 + 61 = 253.
-    assert!(HostName::is_valid(&name(&[63, 63, 63, 61])));
+    assert!(HostNameFormat::STANDARD.is_valid(&name(&[63, 63, 63, 61])));
     assert!(matches!(
-        HostName::parse(&name(&[63, 63, 63, 62])),
+        HostNameFormat::STANDARD.read(&name(&[63, 63, 63, 62])),
         Err(HostNameParserError::Syntax {
             reason: HostNameReason::NameTooLong,
             index: None,
@@ -443,7 +458,7 @@ fn a_host_name_is_held_to_63_octets_a_label_and_253_a_name() {
     let mut labels = vec![label.clone()];
     loop {
         let name = labels.join(".");
-        match HostName::parse(&name) {
+        match HostNameFormat::STANDARD.read(&name) {
             Ok(parsed) => {
                 assert!(parsed.ascii().len() <= 253);
                 assert!(
@@ -464,7 +479,7 @@ fn a_host_name_is_held_to_63_octets_a_label_and_253_a_name() {
         }
     }
     let name = labels[..labels.len() - 1].join(".");
-    let parsed = HostName::parse(&name).unwrap();
+    let parsed = HostNameFormat::STANDARD.read(&name).unwrap();
     assert!(parsed.ascii().len() > 253 - 56 && parsed.ascii().len() <= 253);
     assert!(
         parsed.unicode().len() > 253,
@@ -472,57 +487,66 @@ fn a_host_name_is_held_to_63_octets_a_label_and_253_a_name() {
     );
 }
 
-/// A refusal of a length carries the figure the length was held to, the default where `max_length`
-/// is not set, and every other refusal of an option carries none.
+/// A refusal of a length carries the text's count of code points and the figure the length was
+/// held to, the default where `max_length` is not set, and a refusal of another option where the
+/// scheme ends.
 #[test]
 fn a_refusal_of_a_length_carries_its_bound() {
-    let iri = IriParser::IRI.parse(&"a".repeat(8193)).unwrap_err();
+    let iri = IriFormat::STANDARD.read(&"a".repeat(8193)).unwrap_err();
+    assert_eq!(
+        iri,
+        IriFormat::STANDARD.read(&"a".repeat(8193)).unwrap_err()
+    );
     assert!(matches!(
         iri,
-        IriParserError::Constraint {
+        IriParserError::Length {
             constraint: IriConstraint::MaxLength,
-            bound: Some(8192),
+            count: 8193,
+            bound: 8192,
             ..
         }
     ));
-    let short = IriParser::iri_builder()
+    let short = IriFormat::builder()
         .min_length(40)
         .build()
         .unwrap()
-        .parse("a:b")
+        .read("a:b")
         .unwrap_err();
     assert!(matches!(
         short,
-        IriParserError::Constraint {
+        IriParserError::Length {
             constraint: IriConstraint::MinLength,
-            bound: Some(40),
+            count: 3,
+            bound: 40,
             ..
         }
     ));
-    let schemes = IriParser::iri_builder()
+    let schemes = IriFormat::builder()
         .schemes(&["https"])
         .build()
         .unwrap()
-        .parse("ftp://a")
+        .read("ftp://a")
         .unwrap_err();
     assert!(matches!(
         schemes,
         IriParserError::Constraint {
             constraint: IriConstraint::Schemes,
-            bound: None,
+            scheme_end: Some(3),
             ..
         }
     ));
-    let template = UriTemplateParser::builder()
+    let template = UriTemplateFormat::builder()
         .max_length(10)
         .build()
         .unwrap()
-        .parse(&"a".repeat(11))
+        .read(&"a".repeat(11))
         .unwrap_err();
     assert!(matches!(
         template,
-        UriTemplateParserError::Constraint {
-            bound: Some(10),
+        UriTemplateParserError::Length {
+            constraint: UriTemplateConstraint::MaxLength,
+            count: 11,
+            bound: 10,
             ..
         }
     ));

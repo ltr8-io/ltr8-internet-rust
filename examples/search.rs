@@ -17,8 +17,7 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 use ltr8_internet::{
-    HostName, HostPort, IriParser, Mailbox, MailboxParser, UriTemplate, UriTemplateParser,
-    decode_punycode,
+    HostNameFormat, HostPortFormat, IriFormat, MailboxFormat, UriTemplateFormat, decode_punycode,
 };
 
 thread_local! {
@@ -155,7 +154,9 @@ fn names(n: usize, label: impl Fn(usize) -> String, tail: &str) -> String {
     let (mut k, mut ascii) = (0, 0);
     loop {
         let next = label(k);
-        let wide = HostName::parse(&next).map_or(64, |name| name.ascii().len());
+        let wide = HostNameFormat::STANDARD
+            .read(&next)
+            .map_or(64, |name| name.ascii().len());
         let over = if n <= 300 {
             ascii + wide + 1 > 253
         } else {
@@ -179,7 +180,7 @@ fn formats() -> Vec<Format> {
     vec![
         Format {
             name: "host name",
-            read: |t| keep(HostName::parse(t)),
+            read: |t| keep(HostNameFormat::STANDARD.read(t)),
             // A name has no length option: a text of 253 octets and one of 1 MiB, which is
             // refused for its length after every label is read.
             sizes: [253, 1 << 20],
@@ -267,7 +268,7 @@ fn formats() -> Vec<Format> {
         },
         Format {
             name: "host and port",
-            read: |t| keep(HostPort::parse(t)),
+            read: |t| keep(HostPortFormat::STANDARD.read(t)),
             sizes: [253 + 6, 1 << 20],
             dearest: "a name of 15 CJK a label, and a port of zeros",
             memory: (0, 4096),
@@ -289,15 +290,10 @@ fn formats() -> Vec<Format> {
         Format {
             name: "reference (IRI)",
             read: |t| {
-                static P: OnceLock<IriParser> = OnceLock::new();
-                P.get_or_init(|| {
-                    IriParser::iri_builder()
-                        .max_length(1 << 16)
-                        .build()
-                        .unwrap()
-                })
-                .parse(t)
-                .pipe(keep)
+                static P: OnceLock<IriFormat> = OnceLock::new();
+                P.get_or_init(|| IriFormat::builder().max_length(1 << 16).build().unwrap())
+                    .read(t)
+                    .pipe(keep)
             },
             sizes: [8192, 65536],
             dearest: "queries and fragments",
@@ -332,14 +328,14 @@ fn formats() -> Vec<Format> {
         Format {
             name: "URI Template",
             read: |t| {
-                static P: OnceLock<UriTemplateParser> = OnceLock::new();
+                static P: OnceLock<UriTemplateFormat> = OnceLock::new();
                 P.get_or_init(|| {
-                    UriTemplateParser::builder()
+                    UriTemplateFormat::builder()
                         .max_length(1 << 16)
                         .build()
                         .unwrap()
                 })
-                .parse(t)
+                .read(t)
                 .pipe(keep)
             },
             sizes: [8192, 65536],
@@ -394,15 +390,15 @@ fn formats() -> Vec<Format> {
         Format {
             name: "mailbox",
             read: |t| {
-                static P: OnceLock<MailboxParser> = OnceLock::new();
+                static P: OnceLock<MailboxFormat> = OnceLock::new();
                 P.get_or_init(|| {
-                    MailboxParser::builder()
+                    MailboxFormat::builder()
                         .allow_dot_atom_domain(true)
                         .max_length(8192)
                         .build()
                         .unwrap()
                 })
-                .parse(t)
+                .read(t)
                 .pipe(keep)
             },
             sizes: [1024, 8192],
@@ -530,9 +526,6 @@ fn main() {
             }
         }
     }
-    // Mailbox and template and host name are asked of through a parser built once above; so are
-    // the others. `Mailbox` is read here so that the type is used by its own name too.
-    let _ = (Mailbox::is_valid("a@b"), UriTemplate::is_valid("a"));
     if failed {
         std::process::exit(1);
     }
