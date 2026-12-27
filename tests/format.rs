@@ -705,6 +705,7 @@ fn what_a_host_name_host_mailbox_reference_or_template_format_reads_it_writes() 
     for _ in 0..100_000 {
         let text = named(&mut random);
         let text = text.as_str();
+        quiet_alike(text, &uri);
         if let Ok(name) = read_alike!(HostNameFormat::STANDARD, text) {
             let mut by_value = String::new();
             HostNameFormat::STANDARD
@@ -812,6 +813,50 @@ fn what_a_host_name_host_mailbox_reference_or_template_format_reads_it_writes() 
         }
     }
     assert!(written.iter().all(|&count| count > 1_500), "{written:?}");
+}
+
+/// Each format's quiet read by a value function hands what its read by a value function hands, the
+/// parts whole, a name's text among them, and answers `None` where that read refuses.
+fn quiet_alike(text: &str, uri: &IriFormat) {
+    let name = HostNameFormat::STANDARD;
+    assert_eq!(
+        name.try_read_value(text, |given, idn| (given, idn)),
+        name.read_value(text, |given, idn| (given, idn)).ok(),
+        "{text:?}"
+    );
+    let host = HostFormat::STANDARD;
+    assert_eq!(
+        host.try_read_value(text, |parts| parts),
+        host.read_value(text, |parts| parts).ok(),
+        "{text:?}"
+    );
+    let host_port = HostPortFormat::STANDARD;
+    assert_eq!(
+        host_port.try_read_value(text, |parts, port| (parts, port)),
+        host_port.read_value(text, |parts, port| (parts, port)).ok(),
+        "{text:?}"
+    );
+    let mailbox = MailboxFormat::STANDARD;
+    assert_eq!(
+        mailbox.try_read_value(text, |given, at| (given, at)),
+        mailbox.read_value(text, |given, at| (given, at)).ok(),
+        "{text:?}"
+    );
+    for format in [&IriFormat::STANDARD, uri] {
+        assert_eq!(
+            format.try_read_value(text, |given, parts| (given, parts)),
+            format.read_value(text, |given, parts| (given, parts)).ok(),
+            "{text:?}"
+        );
+    }
+    let template = UriTemplateFormat::STANDARD;
+    assert_eq!(
+        template.try_read_value(text, |given, level| (given, level)),
+        template
+            .read_value(text, |given, level| (given, level))
+            .ok(),
+        "{text:?}"
+    );
 }
 
 type Whole<'a> = [Option<&'a str>; 7];
