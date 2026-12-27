@@ -6,11 +6,11 @@ addresses, host names by IDNA2008, hosts with ports, mailboxes and Punycode, str
 Every type is read and written by a format. `src/address.rs`, `network.rs` and `eui.rs` are the
 formats of addresses, networks and EUIs, `src/sink.rs` the sealed sinks a format writes to,
 `src/iri.rs` and `template.rs` the formats of references and templates, `host_name.rs`, `host.rs`
-and `host_port.rs` of names, hosts and ports, `idna.rs` and `punycode.rs` the labels of a name (`idna.rs` makes public
-`idna_property`, `idna_unicode_version`, `idna_character_violation`, `idna_has_right_to_left` and
-`idna_bidi_violation`), `mailbox.rs` of mailboxes, `text.rs` the decoder of octets, and `error.rs`
-the shape of every refusal. `examples/search.rs` searches for the dearest text of each format and
-`examples/idna_table.rs` and `examples/sizes.rs` print tables.
+and `host_port.rs` of names, hosts and ports, `idna.rs` and `punycode.rs` the labels of a name
+(`idna.rs` makes public `idna_property`, `idna_unicode_version`, `idna_character_violation`,
+`idna_has_right_to_left` and `idna_bidi_violation`), `mailbox.rs` of mailboxes, `text.rs` the
+decoder of octets, and `error.rs` the shape of every refusal. `examples/search.rs` searches for the
+dearest text of each format and `examples/idna_table.rs` and `examples/sizes.rs` print tables.
 
 `README.md` is the account a consumer reads.
 
@@ -185,8 +185,8 @@ Each is easy to break silently; the test that holds it is named.
   `a_refused_write_of_a_name_or_a_reference_writes_nothing_and_answers_as_the_read`, each accepted
   and each constraint case of the suite in `tests/hub`). A value function's parts are what a write
   by parts takes back, of a host and of a host and port. A mailbox, a reference and a template are
-  written as their text, held to the format's options. What no value holds is `Unwritable`: an EUI past its width, a prefix
-  length past the address's (`an_eui_of_another_width_is_unwritable`).
+  written as their text, held to the format's options. What no value holds is `Unwritable`: an EUI
+  past its width, a prefix length past the address's (`an_eui_of_another_width_is_unwritable`).
 - **A format's accessors rebuild it**: a format built again from them is equal
   (`a_format_built_again_from_its_accessors_is_equal`, and each format of the suite in
   `tests/hub`), and a caller binds one read and one write a type, its own through `read_value` and

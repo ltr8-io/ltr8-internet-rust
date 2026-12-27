@@ -62,7 +62,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(name.unicode(), "b\u{fc}cher.example");
     assert!(name.is_internationalized());
 
-    // A host and port is written in its one spelling: the name's U-labels, the port's fewest digits.
+    // A host and port is written in its one spelling: the name's U-labels, the port's fewest
+    // digits.
     let host_port = HostPortFormat::STANDARD.read("XN--BCHER-KVA.example:080")?;
     let mut text = String::new();
     HostPortFormat::STANDARD.write(&mut text, &host_port)?;
@@ -150,7 +151,8 @@ is handed, of a host name, its text and whether it holds an A-label or a U-label
 `HostParts`, a name's text and that, or an address's bits; of a host and port, those and the port;
 of a mailbox, its text and the place of its `@`; of a reference, its text and `IriParts`, where each
 part stands; and of a template, its text and level. `write_parts` of a host and of a host and port
-takes `HostParts` back. A mailbox, a reference and a template have no `write_parts`: their parts
+takes `HostParts` back, and appends a name's text as given, as `write_str` does, where `write`
+appends its U-label form. A mailbox, a reference and a template have no `write_parts`: their parts
 are their text.
 
 ## From 1.0
@@ -262,7 +264,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The default of 8,192 code points refuses it, for its length.
     assert!(matches!(
         IriFormat::STANDARD.read(&text),
-        Err(IriParserError::Length { constraint: IriConstraint::MaxLength, count: 10_019, bound: 8192, .. })
+        Err(IriParserError::Length {
+            constraint: IriConstraint::MaxLength,
+            count: 10_019,
+            bound: 8192,
+            ..
+        })
     ));
     // A format raised to 16,384 code points reads it. The most that can be asked is 65,536.
     let format = IriFormat::builder().max_length(16_384).build()?;

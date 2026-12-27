@@ -21,8 +21,8 @@ Removed:
   `HostPort::is_valid`, `Mailbox::parse`, `Mailbox::is_valid`, `Iri::parse_uri`, `Iri::parse_iri`,
   `Iri::is_uri`, `Iri::is_iri`, `UriTemplate::parse` and `UriTemplate::is_valid`.
 - `HostNameParser`, `HostPortParser`, `MailboxParser`, `IriParser` and `UriTemplateParser`, their
-  builders, their `ANY`, `parse`, `is_valid` and `violation`, and `IriParser::URI`, `IriParser::IRI`,
-  `uri_builder` and `iri_builder`.
+  builders, their `ANY`, `parse`, `is_valid` and `violation`, and `IriParser::URI`,
+  `IriParser::IRI`, `uri_builder` and `iri_builder`.
 
 Added:
 
@@ -59,12 +59,12 @@ Added:
   host and port, those and the port; of a mailbox, its text and the place of its `@`; of a
   reference, its text and `IriParts`, the range of each part and the host's kind; and of a
   template, its text and its level. `write_parts` of `HostFormat` and of `HostPortFormat` takes
-  `HostParts` back, and judges a name's text as a host name. A mailbox, a reference and a template
-  have no `write_parts`.
-- A write's spelling: a host name in its U-label form, as `unicode()`; a host as `Display` writes it,
-  an IPv6 address unbracketed; a host and port with an IPv6 address bracketed and the port in its
-  fewest digits; and a mailbox, a reference and a template as their text. Every host is written: an
-  `Ipv6Addr` holds no scope.
+  `HostParts` back, judges a name's text as a host name and appends it as given. A mailbox, a
+  reference and a template have no `write_parts`.
+- A write's spelling: a host name in its U-label form, as `unicode()`; a host as `Display` writes
+  it, an IPv6 address unbracketed; a host and port with an IPv6 address bracketed and the port in
+  its fewest digits; and a mailbox, a reference and a template as their text. Every host is
+  written: an `Ipv6Addr` holds no scope.
 - `HostPortParserError::Bound { constraint, bound }`, `UriTemplateParserError::Bound { constraint,
   bound }`, and `Length { constraint, count, bound }` of `MailboxParserError`, `IriParserError` and
   `UriTemplateParserError`, whose `count` is the text's length in code points.
@@ -85,11 +85,11 @@ Changed:
   constraint, bound }`, with the option's figure, and were `Constraint { constraint }`. A
   template's `max_level` refusal is `UriTemplateParserError::Bound { constraint, bound }`, and was
   `Constraint { constraint, bound: None }`.
-- A length refusal of a mailbox, a reference and a template is `Length { constraint, count, bound }`,
-  with `bound` the figure in force and `count` the text's code points, and was `Constraint {
-  constraint, bound: Some(bound) }`. The `Constraint` variant of `MailboxParserError` and of
-  `UriTemplateParserError` is gone. `IriParserError::Constraint`, of `allow_relative`, `schemes`
-  and `allow_fragment`, carries `scheme_end`, where the scheme ends, in place of `bound`.
+- A length refusal of a mailbox, a reference and a template is `Length { constraint, count,
+  bound }`, with `bound` the figure in force and `count` the text's code points, and was
+  `Constraint { constraint, bound: Some(bound) }`. The `Constraint` variant of `MailboxParserError`
+  and of `UriTemplateParserError` is gone. `IriParserError::Constraint`, of `allow_relative`,
+  `schemes` and `allow_fragment`, carries `scheme_end`, where the scheme ends, in place of `bound`.
 - `min_length` and `max_length` of a mailbox, a reference and a template take a `u64`, and took a
   `usize`.
 - The reference format of no option reads an IRI. In 1.0.0 `IriParser::uri_builder()` read a URI
