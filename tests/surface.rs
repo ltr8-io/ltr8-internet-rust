@@ -321,6 +321,11 @@ fn the_idna_property_of_a_character_and_the_version_are_asked() {
         version.split('.').all(|part| part.parse::<u32>().is_ok()),
         "{version}"
     );
+    // The version is the one of the Unicode data the library reads, ltr8-unicode-identifier's.
+    assert_eq!(
+        version,
+        ltr8_unicode_identifier::Unicode::latest().version().text()
+    );
     assert_eq!(IdnaProperty::PValid.name(), "PVALID");
 }
 

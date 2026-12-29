@@ -52,21 +52,27 @@ cargo test --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 cargo build --locked --target thumbv7m-none-eabi    # a target with no standard library
 ./scripts/test-lowest.sh    # the tests, on the oldest dependencies that Cargo.toml admits
-./scripts/test-planted.sh   # the suite's reader fails on wrong answers planted in a copy
 cargo run --locked --release --example idna_table > idna.txt
 python3 -I scripts/check-idna-table.py idna.txt .references/hubs/ltr8-internet/conformance/tools
 cargo run --locked --release --example search -- 2.5    # the dearest text of each format
 ```
 
 CI runs the job on Rust 1.85, the oldest `Cargo.toml` admits, and on the newest released. The
-toolchains come from the `rustup` on the runner, and no action but the checkout is used.
+toolchains come from the `rustup` on the runner, and no action is used but the checkout and the
+Python 3.13 that the hub's tool needs, which `LTR8_HUB_TOOLS_PYTHON` names to the tests.
 
 The suite is pinned by its commit in `scripts/fetch-references.sh`, and moving it is a change like
 any other. **A suite that is not fetched fails the tests**, and is never skipped.
-`LTR8_HUB_INTERNET` names another checkout of the hub. `scripts/test-planted.sh` copies the suite
-with wrong answers in it and fails unless the reader fails and names each one: the hub's own
-(`ltr8cases.py plant`), one wrong answer of each member the reader compares
-(`scripts/plant-answers.py`), and a fault of layout.
+`LTR8_HUB_INTERNET` names another checkout of the hub. The suite is read by the shared reader of
+case format version 3, `tests/reader/`, copied byte for byte from ltr8-io/ltr8-datetime-rust and
+never edited here, through this port's adapter, `tests/hub/adapter.rs`. The reader's own tests
+plant wrong answers in a copy of the suite and fail unless it finds each
+(`each_plant_of_the_hub_s_tool_fails` and the rest). Its target, `hub`, runs every test or none,
+so `cargo test <filter>` fails there: filter one target, as `cargo test --lib <filter>`.
+`LTR8_WRITE_COUNTS=tests/hub/counts.rs cargo test --test hub` writes the figures after a change,
+which the run then holds exactly. The hub's tool runs on the Python that `LTR8_HUB_TOOLS_PYTHON`
+names, or `python3`, which must be 3.13 or later. The tests build at `opt-level = 1`, by
+`[profile.test]` in `Cargo.toml`, which changes no build that a dependent of the crate makes.
 
 **The dependency.** `ltr8-unicode-identifier` is the released `1.1` and `ltr8-unicode-units` the
 released `1.0`, both from crates.io. The test of the dependencies allows those crates and what they
@@ -147,12 +153,19 @@ stops new dependents and deletes nothing. So the owner approves before it is pub
 
 Each is easy to break silently; the test that holds it is named.
 
-- **Every case of the hub's suite runs and passes, but the 130 of a capability the port lacks**
-  (the 116 of `lone_surrogates`, the 5 of `NOT_UNICODE` among them, and the 14 of
-  `other_family_network`). The counts are asserted by family, by format, by capability and in all
-  (`the_port_answers_every_case`). The 20 cases of an option no
-  Rust type holds run as refusals of the options. A suite not fetched fails
-  (`a_suite_that_is_not_fetched_fails`), and a wrong answer is found (`scripts/test-planted.sh`).
+- **Every case of the hub's suite runs and passes, but the 146 of a capability the port lacks**
+  (the 121 of `lone_surrogates`, the 5 of `NOT_UNICODE` among them, and the 25 of
+  `other_family_network`). The figures of the run are `tests/hub/counts.rs`, held by the reader
+  (`the_figures_of_the_adapter_are_held`). The cases of an option no Rust type holds are counted
+  by cause. A suite not fetched or at another commit fails
+  (`a_checkout_at_another_commit_or_none_is_a_fault`), and a wrong answer is found
+  (`each_plant_of_the_hub_s_tool_fails`).
+- **What the adapter leaves to a test of the port is held there**, and a wrong answer of each
+  fails that test alone: `host_bits_are_zero`, `contains`, `contains_network`, `overlaps` and
+  `halves` of a network (`tests/second_reading.rs`), the three questions about a label and
+  `IdnaBidiRule` (`tests/idna_questions.rs`), and `idna_property`, `IdnaProperty` and
+  `idna_unicode_version`, which is ltr8-unicode-identifier's version
+  (`the_idna_property_of_a_character_and_the_version_are_asked`).
 - **The length is judged first, in code points**, each ill-formed subpart of UTF-8 one, by
   ltr8-unicode-units: a reference and a template at 8,192 and 65,536, a mailbox at 1,024 and 8,192
   and Punycode at 256. A label of 63, a host name of 253 and a local part of 64 stay octets
@@ -178,8 +191,8 @@ Each is easy to break silently; the test that holds it is named.
   (`the_halves_of_a_network_are_the_network_where_the_option_asks_for_overlap_or_an_address`,
   `a_network_that_another_holds_is_dropped_whichever_starts_with_it`).
 - **The reads of one format agree**: `read`, `read_str`, `read_value`, each `try_` form and
-  `is_valid`, on every case of the suite (`ask!` in `tests/hub`), and of a text, its octets and a
-  slice, an index counting from the slice's start
+  `is_valid`, on every case of the suite (`asks!` in `tests/hub/adapter.rs`), and of a text, its
+  octets and a slice, an index counting from the slice's start
   (`every_read_of_a_text_octets_and_a_slice_answers_alike`, `the_text_as_given_is_the_callers_own`).
 - **The write rule**: what a format reads it writes, by value and by parts, into a `String` and a
   `Vec<u8>`, in its one spelling, which reads back to the same value; a write refuses what the read
