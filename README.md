@@ -333,10 +333,17 @@ names of one letter, and none of it is kept.
 and the U-label forms, and a template, a reference and a mailbox are the text and, for a template,
 four bytes for the place of each of its names. A test counts every allocation and its bytes
 (`tests/allocations.rs`): a read of a host name is one, a template `{a}{b}{a}` is four and the two
-that are kept hold 9 and 8 bytes. A refusal and a check allocate nothing, but for a label of a
-host name, a host or a mailbox's domain that holds a run of more than four combining marks that
-NFC's quick check leaves open: the normal form of ltr8-unicode-identifier judges it, and allocates
-for such a run.
+that are kept hold 9 and 8 bytes.
+
+A refusal and a check allocate nothing, with one exception. A label that NFC's quick check leaves
+open, as one holding U+0301 is, and that holds a run of combining marks, counted after canonical
+decomposition, of four or more before another character of the label, or of five or more at its end,
+allocates in every call that judges a text as a host name: those of a host name, a host and a host
+and port, and those of a mailbox whose domain is internationalized. `x` and four U+0301 before `y`
+allocate, and so do U+1E17 and two U+0301 before `y`; `x` and four U+0301 at the label's end do not
+(`a_run_of_combining_marks_is_the_one_allocation_of_a_check`). The cause is the NFC check of the
+released ltr8-unicode-identifier, which this library calls and which allocates for such a run. The
+exception goes when that check stops allocating.
 
 **Size.** `size_of`, from `examples/sizes.rs`: `HostName` 24 bytes, `Mailbox` 24, `UriTemplate`
 40, `Iri` 96, `Host` 32, `HostPort` 40, `Ipv4Network` 5, `Ipv6Network` 17. The compiled code,

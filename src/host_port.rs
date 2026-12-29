@@ -547,9 +547,9 @@ impl HostPortFormat {
         Some(value(HostParts::of(&host, &text[..host_to], &forms), port))
     }
 
-    /// Whether [`read`](Self::read) reads the text. It makes no error and allocates nothing, but
-    /// for a label of a run of more than four combining marks that the quick check of NFC leaves
-    /// open: that check is ltr8-unicode-identifier's, which allocates for such a run.
+    /// Whether [`read`](Self::read) reads the text. It makes no error, and allocates nothing but
+    /// for the run of combining marks that
+    /// [`HostNameFormat`](crate::HostNameFormat) names under Allocation.
     #[must_use]
     pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
         self.judge(text.as_ref(), &mut Forms::new()).is_ok()

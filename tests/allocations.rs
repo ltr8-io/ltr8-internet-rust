@@ -562,9 +562,9 @@ fn named(random: &mut Random) -> Vec<u8> {
 
 /// Each check of a name, a host, a host and port, a mailbox, a reference and a template answers
 /// as its read or its write does, over generated texts and the values read of them, and allocates
-/// nothing. The one exception is the check of NFC of a label that holds a run of more than four
-/// combining marks, which is the normal form of ltr8-unicode-identifier, and which allocates for
-/// such a run: the generator makes none.
+/// nothing. The one exception is a run of combining marks that
+/// `a_run_of_combining_marks_is_the_one_allocation_of_a_check` names: the generator makes no run
+/// of four U+0301, and no letter of its pieces that decomposes stands before a mark.
 #[test]
 fn a_check_of_a_name_or_a_reference_answers_as_the_read_and_allocates_nothing() {
     let ascii = HostNameFormat::builder().allow_idn(false).build().unwrap();
@@ -602,8 +602,8 @@ fn a_check_of_a_name_or_a_reference_answers_as_the_read_and_allocates_nothing() 
     let mut answered = [0usize; 2];
     for _ in 0..100_000 {
         let text = named(&mut random);
-        let marks = "\u{301}".repeat(5);
-        if text.windows(10).any(|run| run == marks.as_bytes()) {
+        let marks = "\u{301}".repeat(4);
+        if text.windows(8).any(|run| run == marks.as_bytes()) {
             continue;
         }
         let text = text.as_slice();
@@ -642,12 +642,90 @@ fn a_check_of_a_name_or_a_reference_answers_as_the_read_and_allocates_nothing() 
     }
     // The texts read and refused, which a change to the generator has to keep.
     assert_eq!(answered, [1_099_370, 100_630]);
-    // A run of four combining marks is judged in the room the normal form keeps on the stack.
-    for text in [
-        "a\u{301}\u{301}\u{301}\u{301}.example",
-        "\u{5d0}\u{5b0}\u{5b0}\u{5b0}\u{5b0}",
-    ] {
-        let (_, count) = counted(|| HostNameFormat::STANDARD.is_valid(text));
-        assert_eq!(count, (0, 0, 0), "{text:?}");
+}
+
+/// The one allocation of a check, a quiet read or a refusal: a label that NFC's quick check leaves
+/// open, as one holding U+0301 is, and that holds a run of combining marks, counted after
+/// canonical decomposition, of four or more before another character of the label, or of five or
+/// more at its end. The NFC check is the released ltr8-unicode-identifier's, which allocates for
+/// such a run; when it stops, this test fails, and the exception is taken out of the documents.
+/// Each case that allocates stands beside one that does not.
+#[test]
+fn a_run_of_combining_marks_is_the_one_allocation_of_a_check() {
+    let marks = |mark: &str, count| mark.repeat(count);
+    let cases = [
+        (
+            "four U+0301 before a letter",
+            format!("x{}y", marks("\u{301}", 4)),
+            true,
+        ),
+        (
+            "three U+0301 before a letter",
+            format!("x{}y", marks("\u{301}", 3)),
+            false,
+        ),
+        (
+            "five U+0301 at the label's end",
+            format!("x{}", marks("\u{301}", 5)),
+            true,
+        ),
+        (
+            "four U+0301 at the label's end",
+            format!("x{}", marks("\u{301}", 4)),
+            false,
+        ),
+        (
+            "U+1E17 and two U+0301 before a letter",
+            format!("\u{1e17}{}y", marks("\u{301}", 2)),
+            true,
+        ),
+        (
+            "U+1E17 and one U+0301 before a letter",
+            format!("\u{1e17}{}y", marks("\u{301}", 1)),
+            false,
+        ),
+        (
+            "four U+0316 in a label of U+0301",
+            format!("x{}y\u{301}", marks("\u{316}", 4)),
+            true,
+        ),
+        (
+            "six U+0316, which the quick check settles",
+            format!("x{}y", marks("\u{316}", 6)),
+            false,
+        ),
+    ];
+    let mail = MailboxFormat::builder()
+        .allow_internationalized(true)
+        .build()
+        .unwrap();
+    for (name, label, allocates) in cases {
+        let name_text = format!("{label}.example");
+        let mailbox = format!("a@{name_text}");
+        let calls: [(&str, &dyn Fn()); 5] = [
+            ("a host name's is_valid", &|| {
+                let _ = HostNameFormat::STANDARD.is_valid(name_text.as_str());
+            }),
+            ("a host name's try_read_str", &|| {
+                let _ = HostNameFormat::STANDARD.try_read_str(name_text.as_str());
+            }),
+            ("a host's is_valid", &|| {
+                let _ = HostFormat::STANDARD.is_valid(name_text.as_str());
+            }),
+            ("a host and port's is_writable_parts", &|| {
+                let parts = HostParts::Name {
+                    text: &name_text,
+                    idn: true,
+                };
+                let _ = HostPortFormat::STANDARD.is_writable_parts(parts, Some(80));
+            }),
+            ("a mailbox's is_valid", &|| {
+                let _ = mail.is_valid(mailbox.as_str());
+            }),
+        ];
+        for (call, run) in calls {
+            let (_, count) = counted(run);
+            assert_eq!(count.0 + count.1 > 0, allocates, "{name}, {call}");
+        }
     }
 }

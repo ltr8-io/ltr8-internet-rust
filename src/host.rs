@@ -257,7 +257,8 @@ impl FromStr for Host {
 /// The parts of a host, as a read hands them to a value function and a write by parts takes them:
 /// a name's text as given and whether it holds an A-label or a U-label, or an address's bits, the
 /// first octet the highest. A function that makes nothing of them makes a read that allocates
-/// nothing.
+/// nothing, but for the run of combining marks that
+/// [`HostNameFormat`](crate::HostNameFormat) names under Allocation.
 ///
 /// `#[non_exhaustive]`: a `match` outside the crate has an arm for what a later version adds.
 ///
@@ -460,9 +461,9 @@ impl HostFormat {
         Some(value(HostParts::of(&read, text, &forms)))
     }
 
-    /// Whether [`read`](Self::read) reads the text. It makes no error and allocates nothing, but
-    /// for a label of a run of more than four combining marks that the quick check of NFC leaves
-    /// open: that check is ltr8-unicode-identifier's, which allocates for such a run.
+    /// Whether [`read`](Self::read) reads the text. It makes no error, and allocates nothing but
+    /// for the run of combining marks that
+    /// [`HostNameFormat`](crate::HostNameFormat) names under Allocation.
     #[must_use]
     pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
         scan(text.as_ref(), &mut Forms::new()).is_ok()

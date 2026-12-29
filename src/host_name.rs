@@ -111,7 +111,8 @@ const LABEL_MAX: usize = 63;
 const UNICODE_MAX: usize = 4 * NAME_MAX;
 
 /// The two forms of a name, built on the stack as its labels are read, so that a name that is
-/// kept is made in one allocation and one that is only asked about in none of its own.
+/// kept is made in one allocation and one that is only asked about in none, but for the run of
+/// combining marks that [`HostNameFormat`] names under Allocation.
 pub(crate) struct Forms {
     ascii: [u8; NAME_MAX],
     unicode: [u8; UNICODE_MAX],
@@ -463,6 +464,20 @@ enum Judged {
 /// form, [`HostName::ascii`], is written as a text, by [`write_str`](Self::write_str), which
 /// appends a text as given where the read reads it.
 ///
+/// # Allocation
+///
+/// A check, a quiet read and a refusal allocate nothing, and a read the name it keeps, with one
+/// exception. A label that NFC's quick check leaves open, as one holding U+0301 is, and that holds
+/// a run of combining marks, counted after canonical decomposition, of four or more before another
+/// character of the label, or of five or more at its end, allocates in every call that judges a
+/// text as a host name: `x` and four U+0301 before `y`, or U+1E17 and two U+0301 before `y`, where
+/// `x` and four U+0301 at the label's end allocate nothing. The calls are each read, quiet read,
+/// check and write of a text of this format, of [`HostFormat`](crate::HostFormat) and of
+/// [`HostPortFormat`](crate::HostPortFormat), their `write_parts` and `is_writable_parts`, and
+/// those of a [`MailboxFormat`](crate::MailboxFormat) whose domain is internationalized. The cause
+/// is the NFC check of the released ltr8-unicode-identifier, which allocates for such a run, and
+/// the exception goes when that check stops allocating.
+///
 /// ```
 /// use ltr8_internet::{HostNameConstraint, HostNameFormat, HostNameParserError};
 ///
@@ -606,9 +621,8 @@ impl HostNameFormat {
         Some(value(judged_str(text), forms.internationalized))
     }
 
-    /// Whether [`read`](Self::read) reads the text. It makes no error and allocates nothing, but
-    /// for a label of a run of more than four combining marks that the quick check of NFC leaves
-    /// open: that check is ltr8-unicode-identifier's, which allocates for such a run.
+    /// Whether [`read`](Self::read) reads the text. It makes no error, and allocates nothing but
+    /// for the run of combining marks that the format names under Allocation.
     #[must_use]
     pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
         self.judge(text.as_ref(), &mut Forms::new()).is_ok()
