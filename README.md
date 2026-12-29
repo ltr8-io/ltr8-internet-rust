@@ -281,28 +281,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## What the suite runs
 
-8,662 cases in 40 families: 8,532 run and pass, and 130 are skipped for a capability the port lacks.
-A Rust `str` holds no lone surrogate, so the 116 cases of `lone_surrogates` are skipped, the 5 of
-`NOT_UNICODE` among them, and so are the 14 of `other_family_network`, which asks for an address of
-the one family from a network of the other, which this port's types do not hold. 20 cases state an
-option that no Rust type holds (a length below 0, above 255 or above 65,535) and run as refusals of
-the options. The 1,541 cases of `octets` run, since a read takes bytes.
+9,102 cases in 41 files: 8,956 run and pass, and 146 are skipped for a capability the port lacks.
+A Rust `str` holds no lone surrogate, so the 121 cases of `lone_surrogates` are skipped, the 5 of
+`NOT_UNICODE` among them, and so are the 25 of `other_family_network`, whose `within` or
+`excluding` names a network of the other family, which an option of an `Ipv4Network` or an
+`Ipv6Network` does not hold. 20 cases state an option that no Rust type holds (a figure below 0,
+or above the `u8` or `u16` it is) and run as refusals of the options. The cases of `octets` run,
+since a read takes bytes.
 
-The suite's reader reads version 2 of the case format, at the hub's commit that
-`scripts/fetch-references.sh` pins. The hub's `main` is at version 3, which states a write under a
-format's options and the count of a length refusal. Until the reader reads it, the rules of the
-writes are held by tests of this port's own: `a_write_judges_the_options_in_the_order_of_the_read`
-asks each case of `writing-options.json` of an address or a network that two options refuse, or
-whose host bits are refused under an option, and `a_network_of_an_option_is_read_to_its_last_bit`
-asks the 10 cases added to `address-options.json` and `cidr-options.json` that this port's types
-hold. The other 11 added there are of `other_family_network`.
-`a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read` asks each case of a host
-and port that two options refuse, `a_length_refusal_carries_the_count_and_the_bound` holds the
-count, in code points, of a length refusal of a reference, a mailbox and a template, and
-`the_cases_the_hub_added_to_names_and_punycode_are_answered` asks the 16 cases added to
-`host-name-idna.json` and the 7 added to `punycode.json` that a `str` holds, one of 257 code points
-among them, which the suite writes as an array and so names under `lone_surrogates`. The other 4
-added to `punycode.json` hold a lone surrogate.
+The suite is read at version 3 of the case format by the reader the Rust ports share,
+`tests/reader/`, at the hub's commit that `scripts/fetch-references.sh` pins. It asks each case of
+every read, quiet read, check and write the adapter, `tests/hub/adapter.rs`, states, and holds the
+figures of the run to `tests/hub/counts.rs`. The tests of this port's own that state cases of the
+suite again, by their names, stay beside it: `a_write_judges_the_options_in_the_order_of_the_read`,
+`a_network_of_an_option_is_read_to_its_last_bit`,
+`a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read` and
+`a_length_refusal_carries_the_count_and_the_bound` (`tests/format.rs`), and
+`the_cases_the_hub_added_to_names_and_punycode_are_answered` (`tests/limits.rs`).
 
 ## How much it costs
 
@@ -369,7 +364,7 @@ and ltr8-unicode-identifier, and what that brings: `unicode-normalization`, `tin
 ./scripts/fetch-references.sh    # the conformance suite the tests read, from the hub
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
+cargo test --locked    # the target hub runs all or none: filter one, as cargo test --lib <filter>
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 cargo build --locked --target thumbv7m-none-eabi
 ./scripts/test-lowest.sh    # the tests, on the oldest dependencies that Cargo.toml admits

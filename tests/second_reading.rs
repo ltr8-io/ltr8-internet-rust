@@ -145,6 +145,12 @@ fn a_network_contains_what_its_bounds_say() {
             assert!(network.contains_network(&low) && network.contains_network(&high));
             assert!(!low.overlaps(&high));
             assert_eq!(low.prefix_length(), length + 1);
+            // The low half first, at the network's first address, and the high half at its
+            // middle, neither with a host bit set.
+            assert_eq!(high.prefix_length(), length + 1);
+            assert_eq!(u32::from(low.address()), a0);
+            assert_eq!(u32::from(high.address()), a0 | (1 << (31 - length)));
+            assert!(low.host_bits_are_zero() && high.host_bits_are_zero());
         } else {
             assert_eq!(length, 32);
         }

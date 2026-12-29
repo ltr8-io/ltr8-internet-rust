@@ -199,7 +199,7 @@ pub fn adapter() -> Adapter {
                 "The Unicode version",
                 Section::Nothing(
                     "it states the versions of Unicode a host name's verdict reads, between \
-                     which no case's answer moves; the port's test idna_rules holds its own",
+                     which no case's answer moves; the port's test surface holds its own",
                 ),
             ),
             (
@@ -239,13 +239,13 @@ pub fn adapter() -> Adapter {
             ),
         ],
         set_aside: vec![
-            ("IdnaBidiRule", IDNA),
-            ("IdnaProperty", IDNA),
-            ("idna_bidi_violation", IDNA),
-            ("idna_character_violation", IDNA),
-            ("idna_has_right_to_left", IDNA),
-            ("idna_property", IDNA),
-            ("idna_unicode_version", IDNA),
+            ("IdnaBidiRule", IDNA_LABEL),
+            ("IdnaProperty", IDNA_CHARACTER),
+            ("idna_bidi_violation", IDNA_LABEL),
+            ("idna_character_violation", IDNA_LABEL),
+            ("idna_has_right_to_left", IDNA_LABEL),
+            ("idna_property", IDNA_CHARACTER),
+            ("idna_unicode_version", IDNA_CHARACTER),
         ],
         debug_by_hand: vec![],
         debug_in_macro: vec![
@@ -260,8 +260,10 @@ pub fn adapter() -> Adapter {
 const HOST_UNCASED: &str = "a reason of a name, which host-name's cases state; a host is read as a \
                             name by the same read";
 
-const IDNA: &str = "a question of IDNA2008 of one label or code point, which no format of the hub \
-                    asks: the port's tests idna_questions and idna_rules hold it";
+const IDNA_LABEL: &str = "a question of IDNA2008 of one label, which no format of the hub asks: \
+                          the port's test idna_questions holds it";
+const IDNA_CHARACTER: &str = "a question of IDNA2008 of one code point or of its Unicode, which no \
+                              format of the hub asks: the port's test surface holds it";
 
 /// Whether a case's `within` or `excluding` names a network of the other family than its
 /// format's: one holding a `:` for IPv4, one holding none for IPv6.
@@ -1111,15 +1113,15 @@ macro_rules! cidr {
                 ("prefix_length", "read by the value's fields"),
                 (
                     "host_bits_are_zero",
-                    "a question of the value no case asks; the port's tests hold it",
+                    "a question of the value no case asks; the port's test second_reading holds it",
                 ),
-                ("contains", "a question of the value no case asks; the port's tests hold it"),
+                ("contains", "a question of the value no case asks; the port's test second_reading holds it"),
                 (
                     "contains_network",
-                    "a question of the value no case asks; the port's tests hold it",
+                    "a question of the value no case asks; the port's test second_reading holds it",
                 ),
-                ("overlaps", "a question of the value no case asks; the port's tests hold it"),
-                ("halves", "a question of the value no case asks; the port's tests hold it"),
+                ("overlaps", "a question of the value no case asks; the port's test second_reading holds it"),
+                ("halves", "a question of the value no case asks; the port's test second_reading holds it"),
             ];
             f.reaches = vec!["PrefixLengthError", "NetworkReason", "UnwritableReason"];
             Box::new(f)
