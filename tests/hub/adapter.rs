@@ -52,14 +52,6 @@ const _: MailboxFormat = MailboxFormat::STANDARD;
 const _: IriFormat = IriFormat::STANDARD;
 const _: UriTemplateFormat = UriTemplateFormat::STANDARD;
 
-const OCTETS_VALUE: &str = "the value's own octets, asked by the write of the value as write and \
-                            is_writable";
-
-const NO_TEXT_FORM: &str = "no form of a text: the &str the surface reads is of the answer or of a \
-                            closure's argument, and the member takes no text";
-
-const NO_ANSWER_FORM: Member = Member::Unasked(NO_TEXT_FORM);
-
 /// Of each type of the crate a read answers, its public functions and constants.
 fn value_members() -> Vec<(&'static str, &'static [(&'static str, Member)])> {
     vec![
@@ -67,9 +59,7 @@ fn value_members() -> Vec<(&'static str, &'static [(&'static str, Member)])> {
             "HostName",
             &[
                 ("ascii", Member::Asked),
-                ("ascii(&str)", NO_ANSWER_FORM),
                 ("unicode", Member::Asked),
-                ("unicode(&str)", NO_ANSWER_FORM),
                 ("is_internationalized", Member::Asked),
             ],
         ),
@@ -83,31 +73,19 @@ fn value_members() -> Vec<(&'static str, &'static [(&'static str, Member)])> {
         ),
         (
             "Mailbox",
-            &[
-                ("local_part", Member::Asked),
-                ("local_part(&str)", NO_ANSWER_FORM),
-                ("domain", Member::Asked),
-                ("domain(&str)", NO_ANSWER_FORM),
-            ],
+            &[("local_part", Member::Asked), ("domain", Member::Asked)],
         ),
         (
             "Iri",
             &[
                 ("scheme", Member::Asked),
-                ("scheme(&str)", NO_ANSWER_FORM),
                 ("userinfo", Member::Asked),
-                ("userinfo(&str)", NO_ANSWER_FORM),
                 ("host", Member::Asked),
-                ("host(&str)", NO_ANSWER_FORM),
                 ("host_kind", Member::Asked),
                 ("port", Member::Asked),
-                ("port(&str)", NO_ANSWER_FORM),
                 ("path", Member::Asked),
-                ("path(&str)", NO_ANSWER_FORM),
                 ("query", Member::Asked),
-                ("query(&str)", NO_ANSWER_FORM),
                 ("fragment", Member::Asked),
-                ("fragment(&str)", NO_ANSWER_FORM),
                 ("is_relative", Member::Asked),
             ],
         ),
@@ -916,6 +894,16 @@ macro_rules! by_value {
         $f.reads.push(asks!(quiet_by_value_octets(Handed::ValueAlone) => |f, t, k|
             f.try_read_value(t, |$($p),+| k($parts))));
     }};
+    ($f:ident, part |$($p:ident),+| $parts:expr) => {{
+        $f.reads.push(asks!(by_value_str(Handed::PartOrNone) => |f, t, k| f.read_value(t,
+            |$($p),+| k($parts))));
+        $f.reads.push(asks!(by_value_octets(Handed::PartOrNone) => |f, t, k| f.read_value(t,
+            |$($p),+| k($parts))));
+        $f.reads.push(asks!(quiet_by_value_str(Handed::PartOrNone) => |f, t, k|
+            f.try_read_value(t, |$($p),+| k($parts))));
+        $f.reads.push(asks!(quiet_by_value_octets(Handed::PartOrNone) => |f, t, k|
+            f.try_read_value(t, |$($p),+| k($parts))));
+    }};
     ($f:ident, text $given:ident, |$($p:ident),+| $parts:expr) => {{
         $f.reads.push(asks!(by_value_str(Handed::Text) => |f, t, k| f.read_value(t,
             |$($p),+| k(handing($parts, $given.as_bytes())))));
@@ -1353,10 +1341,6 @@ macro_rules! eui_format {
                 ("width", MADE_BY),
                 ("STANDARD", "the format of EUI-48, which make builds again"),
                 ("new", "the format of a width, which make builds again"),
-                // The value is octets, which the write of the value asks: write and is_writable
-                // take no text, though the surface reads their &[u8] as a form of one.
-                ("write(octets)", OCTETS_VALUE),
-                ("is_writable(octets)", OCTETS_VALUE),
             ];
             f.reaches = vec![
                 "EuiFormatBuilder",
@@ -1485,19 +1469,35 @@ fn host_json(host: &Host) -> Json {
     }
 }
 
-/// A host as a value function's parts give it, of the text read, which a name's text must lie in.
-fn host_parts_json(parts: HostParts<'_>) -> Json {
+/// A host as a value function's parts give it, with the part of the text a name is handed, and
+/// none of an address.
+fn host_parts_json(parts: HostParts<'_>) -> (Json, Option<&str>) {
     match parts {
         HostParts::Name { text, idn } => {
             let mut v = name_parts(text, idn);
             if let Some(map) = v.as_object_mut() {
                 map.insert("kind".into(), json!("name"));
             }
-            v
+            (v, Some(text))
         }
-        HostParts::Ipv4(bits) => json!({"kind": "ipv4", "octets": hex(&bits.to_be_bytes())}),
-        HostParts::Ipv6(bits) => json!({"kind": "ipv6", "octets": hex(&bits.to_be_bytes())}),
-        _ => json!("parts this adapter does not know"),
+        HostParts::Ipv4(bits) => (
+            json!({"kind": "ipv4", "octets": hex(&bits.to_be_bytes())}),
+            None,
+        ),
+        HostParts::Ipv6(bits) => (
+            json!({"kind": "ipv6", "octets": hex(&bits.to_be_bytes())}),
+            None,
+        ),
+        _ => (json!("parts this adapter does not know"), None),
+    }
+}
+
+/// What a value function was handed, as the reader is told it: the parts, with the part of the
+/// text where there is one.
+fn handed_part(parts: Json, part: Option<&str>) -> Json {
+    match part {
+        Some(text) => handing(parts, text.as_bytes()),
+        None => parts,
     }
 }
 
@@ -1582,7 +1582,13 @@ fn host() -> Box<dyn Asks> {
     f.options_refusal = "BuildError";
     f.standard = Some(("STANDARD", HostFormat::STANDARD));
     f.reads = reads!(host_json);
-    by_value!(f, alone | parts | host_parts_json(parts));
+    by_value!(
+        f,
+        part | parts | {
+            let (parts, part) = host_parts_json(parts);
+            handed_part(parts, part)
+        }
+    );
     f.reads
         .push(asks!(read_str, host_json => |f, t| Host::from_str(t)).standard_only());
     let write: WriteEntry<HostFormat, Host> = asks!(write | f, v, s | f.write(s, v));
@@ -1686,14 +1692,15 @@ fn host_port() -> Box<dyn Asks> {
     f.reads = reads!(host_port_json);
     by_value!(
         f,
-        alone | parts,
+        part | parts,
         port | {
+            let (host, part) = host_parts_json(parts);
             let mut map = Map::new();
-            map.insert("host".into(), host_parts_json(parts));
+            map.insert("host".into(), host);
             if let Some(port) = port {
                 map.insert("port".into(), json!(port));
             }
-            Value::Object(map)
+            handed_part(Value::Object(map), part)
         }
     );
     f.reads
@@ -2288,8 +2295,6 @@ fn expansion() -> Box<dyn Asks> {
     f.receiver = Some(std::any::type_name::<UriTemplate>());
     f.refusals = refusals("ExpansionError", &[(Kind::Unwritable, "Refused")]);
     f.unasked = vec![
-        // The &str of the lookup's own signature, which the surface reads as a form of a text.
-        ("expand(&str)", NO_TEXT_FORM),
         ("level", "read by the template's fields, of uri-template"),
         (
             "variables",
