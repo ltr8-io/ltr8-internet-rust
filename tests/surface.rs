@@ -344,7 +344,8 @@ fn the_library_depends_on_the_ltr8_unicode_libraries_and_what_they_bring_alone()
     assert_eq!(lines[0], "ltr8-unicode-units = \"1.0\"");
     assert_eq!(lines[1], "ltr8-unicode-identifier = \"1.1\"");
     // The lock lists dev-dependencies too, which are the one that reads the suite and what it
-    // brings. What the dependency brings is what the lock gives for it.
+    // brings, and unicode-normalization, which the dependency brings, for a test's quick check.
+    // What the dependency brings is what the lock gives for it.
     let lock = include_str!("../Cargo.lock");
     let dependencies = |name: &str| -> BTreeSet<String> {
         let first = lock.find(&format!("name = \"{name}\"\n")).unwrap();
@@ -368,7 +369,8 @@ fn the_library_depends_on_the_ltr8_unicode_libraries_and_what_they_bring_alone()
         BTreeSet::from([
             "ltr8-unicode-identifier".to_owned(),
             "ltr8-unicode-units".to_owned(),
-            "serde_json".to_owned()
+            "serde_json".to_owned(),
+            "unicode-normalization".to_owned()
         ])
     );
     let mut brought = BTreeSet::new();

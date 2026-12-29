@@ -24,6 +24,9 @@ ltr8-unicode-identifier = "1.1"
 [dev-dependencies]
 # Reads the hub's conformance suite.
 serde_json = "1.0.30"
+# Asks NFC's quick check of a label, for the test of what a host name's check allocates. It is no
+# new crate: ltr8-unicode-identifier brings it, at the version the lock holds.
+unicode-normalization = { version = "0.1.26", default-features = false }
 
 [lints.rust]
 missing_debug_implementations = "deny"

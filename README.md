@@ -335,15 +335,17 @@ four bytes for the place of each of its names. A test counts every allocation an
 (`tests/allocations.rs`): a read of a host name is one, a template `{a}{b}{a}` is four and the two
 that are kept hold 9 and 8 bytes.
 
-A refusal and a check allocate nothing, with one exception. A label that NFC's quick check leaves
-open, as one holding U+0301 is, and that holds a run of combining marks, counted after canonical
-decomposition, of four or more before another character of the label, or of five or more at its end,
-allocates in every call that judges a text as a host name: those of a host name, a host and a host
-and port, and those of a mailbox whose domain is internationalized. `x` and four U+0301 before `y`
-allocate, and so do U+1E17 and two U+0301 before `y`; `x` and four U+0301 at the label's end do not
-(`a_run_of_combining_marks_is_the_one_allocation_of_a_check`). The cause is the NFC check of the
-released ltr8-unicode-identifier, which this library calls and which allocates for such a run. The
-exception goes when that check stops allocating.
+A refusal and a check take nothing from the heap, and a read only what it keeps, for a name each of
+whose labels NFC's quick check settles, as Yes or as No: every label of ASCII that is no A-label,
+every label none of whose characters the quick check leaves open, and an A-label whose Punycode
+decodes to such a label. This holds for every call that judges a text as a host name: those of a
+host name, a host and a host and port, and those of a mailbox whose domain is internationalized
+(`a_run_of_combining_marks_is_the_one_allocation_of_a_check`, over 300,000 generated names, 117,140
+of them settled). A label that the quick check leaves open may take the heap in those calls, since
+the NFC check of the released ltr8-unicode-identifier, which this library calls, keeps four
+characters on the stack: U+1F82, U+1F82 and U+1161 take it, and U+1F82 and U+1161 do not; `x`, four
+U+0301 and `y` take it, and `x`, three U+0301 and `y` do not. The exact condition is that crate's,
+and is not promised. It goes when that crate's check stops taking the heap.
 
 **Size.** `size_of`, from `examples/sizes.rs`: `HostName` 24 bytes, `Mailbox` 24, `UriTemplate`
 40, `Iri` 96, `Host` 32, `HostPort` 40, `Ipv4Network` 5, `Ipv6Network` 17. The compiled code,

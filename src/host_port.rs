@@ -547,9 +547,9 @@ impl HostPortFormat {
         Some(value(HostParts::of(&host, &text[..host_to], &forms), port))
     }
 
-    /// Whether [`read`](Self::read) reads the text. It makes no error, and allocates nothing but
-    /// for the run of combining marks that
-    /// [`HostNameFormat`](crate::HostNameFormat) names under Allocation.
+    /// Whether [`read`](Self::read) reads the text. It makes no error, and allocates nothing for a
+    /// name whose labels NFC's quick check settles, as
+    /// [`HostNameFormat`](crate::HostNameFormat) says under Allocation.
     #[must_use]
     pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
         self.judge(text.as_ref(), &mut Forms::new()).is_ok()
