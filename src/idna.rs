@@ -31,8 +31,8 @@ code_enum! {
 
 code_enum! {
     /// The condition of RFC 5893 section 2's Bidi rule that a label breaks, the first of the six in
-    /// the order the RFC gives them. Its names, `BIDI_RULE_1` to `BIDI_RULE_6`, are the Java's
-    /// `Idna.Violation.Rule`, and the hub's suite names none.
+    /// the order the RFC gives them. Its names, `BIDI_RULE_1` to `BIDI_RULE_6`, are those the hub's
+    /// `docs/surface.md` gives the six, and the hub's suite names none.
     IdnaBidiRule, name, "rule" {
         /// Condition 1: the first character is not `L`, `R` or `AL`, or the label is empty.
         Rule1 = "BIDI_RULE_1" => "the first character is not left-to-right or right-to-left",
