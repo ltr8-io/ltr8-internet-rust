@@ -822,26 +822,9 @@ fn made<F>(built: Result<F, BuildError>) -> Made<F> {
 /// The accessors and the builder of a format, which make and rebuilt ask, and no entry point.
 const MADE_BY: &str = "made by the builder, and read back by rebuilt from its accessors";
 
-/// The format of no option, which `f.standard` states and the run asks.
-const ASKED_AS_STANDARD: &str = "the format of no option, which the run asks of each case of none \
-                                 as the standard";
-
-/// The accessors and the builder of a format, and the format of no option, which the run asks as
-/// the standard.
+/// The accessors and the builder of a format, which make and rebuilt ask.
 fn made_members(names: &[&'static str]) -> Vec<(&'static str, &'static str)> {
-    names
-        .iter()
-        .map(|m| {
-            (
-                *m,
-                if *m == "STANDARD" {
-                    ASKED_AS_STANDARD
-                } else {
-                    MADE_BY
-                },
-            )
-        })
-        .collect()
+    names.iter().map(|m| (*m, MADE_BY)).collect()
 }
 
 fn hex(octets: &[u8]) -> String {
@@ -1031,7 +1014,7 @@ macro_rules! address {
                 "AddressParserError",
                 &[(Kind::Syntax, "Syntax"), (Kind::Constraint, "Constraint")],
             );
-            f.unasked = made_members(&["builder", "STANDARD", "within", "excluding"]);
+            f.unasked = made_members(&["builder", "within", "excluding"]);
             f.reaches = vec![
                 concat!(stringify!($format), "Builder"),
                 stringify!($network),
@@ -1261,7 +1244,6 @@ macro_rules! network_format {
             });
             f.unasked = made_members(&[
                 "builder",
-                "STANDARD",
                 "min_prefix",
                 "max_prefix",
                 "within",
@@ -1367,7 +1349,6 @@ macro_rules! eui_format {
             f.unasked = vec![
                 ("builder", MADE_BY),
                 ("width", MADE_BY),
-                ("STANDARD", "the format of EUI-48, which make builds again"),
                 ("new", "the format of a width, which make builds again"),
             ];
             f.reaches = vec![
@@ -1472,7 +1453,7 @@ fn host_name() -> Box<dyn Asks> {
         "HostNameParserError",
         &[(Kind::Syntax, "Syntax"), (Kind::Constraint, "Constraint")],
     );
-    f.unasked = made_members(&["builder", "STANDARD", "allow_idn"]);
+    f.unasked = made_members(&["builder", "allow_idn"]);
     f.reaches = vec![
         "HostNameFormatBuilder",
         "HostName",
@@ -1631,7 +1612,7 @@ fn host() -> Box<dyn Asks> {
     let text: WriteText<HostFormat> = asks!(text | f, t, s | f.write_str(s, t));
     f.write_text = Some(asks!(check text, text => |f, t| f.is_writable_str(t)));
     f.refusals = refusals("HostError", &[(Kind::Syntax, "Syntax")]);
-    f.unasked = vec![("STANDARD", "the format there is, which make gives")];
+    f.unasked = vec![];
     f.reaches = vec!["HostParts", "HostReason", "HostName", "Sink"];
     Box::new(f)
 }
@@ -1755,7 +1736,6 @@ fn host_port() -> Box<dyn Asks> {
     );
     f.unasked = made_members(&[
         "builder",
-        "STANDARD",
         "allow_idn",
         "allow_no_port",
         "min_port",
@@ -1879,7 +1859,6 @@ fn mailbox() -> Box<dyn Asks> {
     );
     f.unasked = made_members(&[
         "builder",
-        "STANDARD",
         "allow_dot_atom_domain",
         "allow_internationalized",
         "min_length",
@@ -2111,7 +2090,6 @@ fn reference(name: &'static str, grammar: IriGrammar) -> Box<dyn Asks> {
     );
     f.unasked = made_members(&[
         "builder",
-        "STANDARD",
         "grammar",
         "min_length",
         "max_length",
@@ -2119,11 +2097,6 @@ fn reference(name: &'static str, grammar: IriGrammar) -> Box<dyn Asks> {
         "schemes",
         "allow_fragment",
     ]);
-    f.unasked.push((
-        "new",
-        "the format of no option of a grammar, which the run asks of each case of none of \
-         uri-reference as its standard, as STANDARD is iri-reference's",
-    ));
     f.reaches = vec![
         "IriFormatBuilder",
         "Iri",
@@ -2246,13 +2219,7 @@ fn template() -> Box<dyn Asks> {
             (Kind::Constraint, "Bound"),
         ],
     );
-    f.unasked = made_members(&[
-        "builder",
-        "STANDARD",
-        "min_length",
-        "max_length",
-        "max_level",
-    ]);
+    f.unasked = made_members(&["builder", "min_length", "max_length", "max_level"]);
     f.reaches = vec![
         "UriTemplateFormatBuilder",
         "UriTemplate",
