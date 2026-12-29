@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::adapter::short_type;
+use super::adapter::{Member, short_type};
 use super::suite::Hub;
 
 /// The source of a crate: each file under its roots.
@@ -225,7 +225,16 @@ fn items_of(body: &str) -> (BTreeSet<String>, Vec<String>) {
                 let rest = rest.strip_prefix("const fn ").map(|r| format!("fn {r}"));
                 let rest = rest.as_deref().unwrap_or(rest_of(body, i));
                 if let Some(name) = rest.strip_prefix("fn ") {
-                    names.insert(ident_after(name, 0));
+                    let ident = ident_after(name, 0);
+                    let signature = &name[..name.find(['{', ';']).unwrap_or(name.len())];
+                    for form in text_forms(signature) {
+                        names.insert(format!("{ident}({form})"));
+                    }
+                    let flat: String = signature.split_whitespace().collect();
+                    if flat.replace("&mutself", "").contains("&mut") {
+                        names.insert(format!("{ident}({SINK_FORM})"));
+                    }
+                    names.insert(ident);
                 } else if let Some(name) = rest.strip_prefix("const ") {
                     names.insert(ident_after(name, 0));
                 }
@@ -246,6 +255,29 @@ fn items_of(body: &str) -> (BTreeSet<String>, Vec<String>) {
     (names, invoked)
 }
 
+/// The forms of a text a function's signature takes, each a member of its own that an entry
+/// asks or the adapter names unasked: `&str` and octets, of `AsRef<[u8]>`; `&str`, of `&str`
+/// or `AsRef<str>`; octets, of `&[u8]`.
+pub fn text_forms(signature: &str) -> Vec<&'static str> {
+    let flat: String = signature.split_whitespace().collect();
+    let bytes = flat.contains("AsRef<[u8]>");
+    let mut out = Vec::new();
+    if bytes || flat.contains("&str") || flat.contains("AsRef<str>") {
+        out.push(STR_FORM);
+    }
+    if bytes || flat.contains("&[u8]") {
+        out.push(OCTETS_FORM);
+    }
+    out
+}
+
+/// The forms of a text a read is asked in, as the members' names write them.
+pub const STR_FORM: &str = "&str";
+pub const OCTETS_FORM: &str = "octets";
+/// A function that takes a place to write into: no entry names it, and the adapter may not name
+/// it unasked, since the reader asks every write.
+pub const SINK_FORM: &str = "a sink";
+
 fn rest_of(body: &str, at: usize) -> &str {
     body[at + 3..].trim_start()
 }
@@ -254,6 +286,7 @@ fn rest_of(body: &str, at: usize) -> &str {
 /// is invoked inside an `impl`; and the `impl $param` blocks of its body.
 #[derive(Clone, Debug, Default)]
 struct Macro {
+    derives: bool,
     params: Vec<String>,
     items: BTreeSet<String>,
     invoked: Vec<String>,
@@ -270,6 +303,24 @@ pub struct Surface {
     /// Each type whose `Debug` is derived, and each whose is written by hand.
     pub derived: BTreeSet<String>,
     pub by_hand: BTreeSet<String>,
+    /// Each macro whose rules derive `Debug` for a type they declare by a parameter, and the
+    /// identifiers each macro's invocations are given.
+    pub macro_derives: BTreeSet<String>,
+    pub macro_given: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// Whether a text derives `Debug` for a struct or enum whose name is a macro's parameter.
+fn derives_for_parameter(text: &str) -> bool {
+    ["struct", "enum"].iter().any(|kind| {
+        words(text, kind).into_iter().any(|at| {
+            let name = ident_after(text, at + kind.len());
+            let before = &text[..at];
+            let start = before.rfind(['}', ';']).map_or(0, |p| p + 1);
+            name.starts_with('$')
+                && before[start..].contains("derive(")
+                && before[start..].contains("Debug")
+        })
+    })
 }
 
 fn impl_target(header: &str) -> Option<String> {
@@ -346,7 +397,10 @@ fn macros_of(text: &str) -> (BTreeMap<String, Macro>, Vec<(usize, usize)>) {
         };
         spans.push((at, close));
         let body = &text[open + 1..close];
-        let mut m = Macro::default();
+        let mut m = Macro {
+            derives: derives_for_parameter(body),
+            ..Macro::default()
+        };
         if let Some(arrow) = body.find("=>") {
             let matcher = &body[..arrow];
             let mut depth_repeat = 0i32;
@@ -460,6 +514,12 @@ pub fn surface(roots: &[&str]) -> Surface {
                     continue;
                 };
                 let inside = strip_attributes(&outside[open + 1..close]);
+                let given = out.macro_given.entry(name.clone()).or_default();
+                for word in inside.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
+                    if !word.is_empty() {
+                        given.insert(word.to_string());
+                    }
+                }
                 let args: Vec<String> = inside.split(',').map(|a| a.trim().to_string()).collect();
                 for (target, items, invoked) in &m.impls {
                     let Some(param) = target.strip_prefix('$') else {
@@ -502,10 +562,66 @@ pub fn surface(roots: &[&str]) -> Surface {
             }
         }
     }
-    for (_, text) in &files {
-        let _ = text;
-    }
+    out.macro_derives = macros
+        .iter()
+        .filter(|(_, m)| m.derives)
+        .map(|(n, _)| n.clone())
+        .collect();
     out
+}
+
+/// The constructors of an entry, each of which `asks!` calls with the name of the call it makes:
+/// an adapter that calls one itself names its entry as it likes, which nothing holds.
+pub const CONSTRUCTORS: [&str; 3] = ["ReadEntry::", "WriteEntry::", "WriteText::"];
+
+/// Each entry an adapter's files build by hand, outside `asks!`, by file and line.
+pub fn hand_built(files: &[(PathBuf, String)]) -> Vec<String> {
+    let mut faults = Vec::new();
+    for (path, text) in files {
+        for (at, line) in text.lines().enumerate() {
+            for ctor in CONSTRUCTORS {
+                let Some(from) = line.find(ctor) else {
+                    continue;
+                };
+                let rest = &line[from + ctor.len()..];
+                let name = ident_after(rest, 0);
+                if !name.is_empty() && rest[name.len()..].starts_with('(') {
+                    faults.push(format!(
+                        "{}:{}: an entry built by hand by {ctor}{name}, whose name nothing holds: \
+                         asks! names it for the call it makes",
+                        path.file_name()
+                            .map_or(String::new(), |n| n.to_string_lossy().into()),
+                        at + 1
+                    ));
+                }
+            }
+        }
+    }
+    faults
+}
+
+/// What is wrong with each type an adapter states its macro declares with `Debug` derived: a
+/// macro of the crate whose rules derive it, and an invocation of it that names the type.
+pub fn macro_debug_faults(surface: &Surface, stated: &[(&str, &str)]) -> Vec<String> {
+    let mut faults = Vec::new();
+    for (ty, mac) in stated {
+        if !surface.macro_derives.contains(*mac) {
+            faults.push(format!(
+                "the adapter states {ty} declared by the macro {mac}, whose rules derive no \
+                 Debug of a type they declare"
+            ));
+        } else if !surface
+            .macro_given
+            .get(*mac)
+            .is_some_and(|g| g.contains(*ty))
+        {
+            faults.push(format!(
+                "the adapter states {ty} declared by the macro {mac}, which no invocation of it \
+                 names"
+            ));
+        }
+    }
+    faults
 }
 
 fn strip_attributes(text: &str) -> String {
@@ -525,9 +641,24 @@ fn strip_attributes(text: &str) -> String {
     out
 }
 
+/// The items `lib.rs` makes public at the crate's root: those outside every brace, so that a
+/// method of an `impl` is a member of its type and no export.
 fn exports_of(text: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
+    let mut depth = vec![0usize; text.len() + 1];
+    let mut d = 0usize;
+    for (i, b) in text.bytes().enumerate() {
+        depth[i] = d;
+        match b {
+            b'{' => d += 1,
+            b'}' => d = d.saturating_sub(1),
+            _ => {}
+        }
+    }
     for at in words(text, "pub") {
+        if depth[at] > 0 {
+            continue;
+        }
         let rest = text[at + 3..].trim_start();
         if let Some(rest) = rest.strip_prefix("use ") {
             let end = rest.find(';').unwrap_or(rest.len());
@@ -593,29 +724,43 @@ pub fn surface_faults(hub: &Hub) -> Vec<String> {
             }
         }
         let crate_root = format!("{}::", adapter.crate_name);
+        // A type that serves several formats is asked by them all: its members are those any of
+        // them asks or names unasked.
+        let mut of_type: BTreeMap<String, (BTreeSet<&str>, BTreeSet<&str>)> = BTreeMap::new();
         for f in &adapter.formats {
-            let ty = short_type(f.type_name()).to_string();
-            if !f.type_name().starts_with(&crate_root) {
-                // A format of functions alone, as a library of no formats has: its type is the
-                // adapter's, and each entry is a function the crate exports.
-                for name in f.members().0 {
-                    if !surface.exports.contains(name) {
-                        faults.push(format!(
-                            "the adapter asks {name} of {}, which the crate does not export",
-                            f.name()
-                        ));
-                    }
-                }
-                continue;
+            // A format held by reference is the type it refers to.
+            let ty = f.type_name().trim_start_matches('&');
+            if ty.starts_with(&crate_root) {
+                let (entries, unasked) = f.members();
+                let held = of_type.entry(short_type(ty).to_string()).or_default();
+                held.0.extend(entries);
+                held.1.extend(unasked.iter().map(|(n, _)| *n));
             }
-            let members = surface.members.get(&ty).cloned().unwrap_or_default();
-            let (entries, unasked) = f.members();
-            let unasked: BTreeSet<&str> = unasked.iter().map(|(n, _)| *n).collect();
+        }
+        for (ty, (entries, unasked)) in &of_type {
+            let members = surface.members.get(ty).cloned().unwrap_or_default();
+            let sinks = |name: &str| format!("{name}({SINK_FORM})");
             for name in &members {
+                if name.ends_with(&format!("({SINK_FORM})")) {
+                    continue;
+                }
                 if !entries.contains(name.as_str()) && !unasked.contains(name.as_str()) {
                     faults.push(format!(
                         "the member {ty}::{name} is neither asked nor named unasked"
                     ));
+                }
+            }
+            // A member that reads a text or writes into a sink is asked of every case: none is
+            // unasked, whatever the adapter says of it.
+            if hub.on("a cause of an adapter") {
+                for name in unasked {
+                    let forms = [STR_FORM, OCTETS_FORM].map(|f| format!("{name}({f})"));
+                    if members.contains(&sinks(name)) || forms.iter().any(|f| members.contains(f)) {
+                        faults.push(format!(
+                            "the adapter names {ty}::{name} unasked, which reads a text or \
+                             writes into a sink, as every case asks"
+                        ));
+                    }
                 }
             }
             for name in entries.iter().chain(unasked.iter()) {
@@ -625,9 +770,76 @@ pub fn surface_faults(hub: &Hub) -> Vec<String> {
                     ));
                 }
             }
-            for name in entries.intersection(&unasked) {
+            for name in entries.intersection(unasked) {
                 faults.push(format!(
                     "the adapter names {ty}::{name} unasked, and asks it"
+                ));
+            }
+        }
+        for f in &adapter.formats {
+            if !f
+                .type_name()
+                .trim_start_matches('&')
+                .starts_with(&crate_root)
+            {
+                // A format of functions alone, as a library of no formats has: its type is the
+                // adapter's, and each entry is a function the crate exports.
+                for name in f.members().0 {
+                    // A function's forms are its signature's, which no export names.
+                    if !name.contains('(') && !surface.exports.contains(name) {
+                        faults.push(format!(
+                            "the adapter asks {name} of {}, which the crate does not export",
+                            f.name()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    if hub.on("the members of a value") {
+        let crate_root = format!("{}::", adapter.crate_name);
+        // A value type that is a format's receiver has its members held as the format's.
+        let receivers: BTreeSet<&str> = adapter.formats.iter().map(|f| f.type_name()).collect();
+        let answered: BTreeSet<String> = adapter
+            .formats
+            .iter()
+            .filter(|f| f.value_type().starts_with(&crate_root))
+            .filter(|f| !receivers.contains(f.value_type()))
+            .map(|f| short_type(f.value_type()).to_string())
+            .collect();
+        let stated: BTreeMap<&str, &[(&str, Member)]> =
+            adapter.value_members.iter().copied().collect();
+        for ty in &answered {
+            let members = surface.members.get(ty).cloned().unwrap_or_default();
+            let Some(list) = stated.get(ty.as_str()) else {
+                if !members.is_empty() {
+                    faults.push(format!(
+                        "the type {ty}, which a read answers, has public members {members:?}, \
+                         which the adapter states not, each asked or unasked"
+                    ));
+                }
+                continue;
+            };
+            let named: BTreeSet<&str> = list.iter().map(|(n, _)| *n).collect();
+            for name in &members {
+                if !named.contains(name.as_str()) && !name.contains('(') {
+                    faults.push(format!(
+                        "the member {ty}::{name} of a value is neither asked nor named unasked"
+                    ));
+                }
+            }
+            for name in &named {
+                if !members.contains(*name) {
+                    faults.push(format!(
+                        "the adapter names {ty}::{name}, which the source of {ty} has not"
+                    ));
+                }
+            }
+        }
+        for ty in stated.keys() {
+            if !answered.contains(*ty) {
+                faults.push(format!(
+                    "the adapter states the members of {ty}, which no read answers"
                 ));
             }
         }
@@ -638,9 +850,58 @@ pub fn surface_faults(hub: &Hub) -> Vec<String> {
         .iter()
         .flat_map(|f| f.refusals().iter().map(|r| r.type_name))
         .collect();
+    if hub.on("a variant stands for one name") {
+        let source: String = sources(adapter.source)
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect();
+        for f in &adapter.formats {
+            let mut taken: BTreeMap<&str, &str> = BTreeMap::new();
+            for row in f.refusals().iter().filter(|r| r.stands) {
+                let [name] = row.names else {
+                    faults.push(format!(
+                        "{}: the variant {}::{} stands for {:?}, and stands for one name alone",
+                        f.name(),
+                        row.type_name,
+                        row.variant,
+                        row.names
+                    ));
+                    continue;
+                };
+                if let Some(other) = taken.insert(name, row.variant) {
+                    faults.push(format!(
+                        "{}: the variants {other} and {} both stand for {name}",
+                        f.name(),
+                        row.variant
+                    ));
+                }
+                if words(&source, row.variant).is_empty() {
+                    faults.push(format!(
+                        "{}: the variant {}::{} stands for {name}, and the source has no {}",
+                        f.name(),
+                        row.type_name,
+                        row.variant,
+                        row.variant
+                    ));
+                }
+            }
+        }
+    }
+    // The adapter's own files are the port's `tests/hub`, of an adapter of the port's crate.
+    let of_port = adapter.crate_name == env!("CARGO_PKG_NAME").replace('-', "_");
+    if hub.on("an entry is asks!'s") && (of_port || hub.plant.adapter_text.is_some()) {
+        let files = match hub.plant.adapter_text {
+            Some(text) => vec![(PathBuf::from("adapter.rs"), text.to_string())],
+            None => sources(&["tests/hub"]),
+        };
+        faults.extend(hand_built(&files));
+    }
     if hub.on("the Debug is derived") {
+        faults.extend(macro_debug_faults(&surface, &adapter.debug_in_macro));
+        let in_macro: BTreeSet<&str> = adapter.debug_in_macro.iter().map(|(t, _)| *t).collect();
         for name in errors {
-            let derived = surface.derived.contains(name) && !surface.by_hand.contains(name);
+            let derived = (surface.derived.contains(name) || in_macro.contains(name))
+                && !surface.by_hand.contains(name);
             if !derived && !by_hand.contains_key(name) {
                 faults.push(format!(
                     "the Debug of {name} is not derived, so the reader reaches not every field \

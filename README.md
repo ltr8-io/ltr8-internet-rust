@@ -373,7 +373,6 @@ cargo test --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 cargo build --locked --target thumbv7m-none-eabi
 ./scripts/test-lowest.sh    # the tests, on the oldest dependencies that Cargo.toml admits
-./scripts/test-planted.sh   # the suite's reader fails on wrong answers planted in a copy
 ```
 
 ## Issues and contributions

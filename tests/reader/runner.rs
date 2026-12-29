@@ -75,6 +75,11 @@ pub fn asked(args: &[String]) -> Result<Asked, String> {
                 }
             }
             "--nocapture" | "--no-capture" | "--show-output" | "--test" | "--bench" => {}
+            // Taken, and the tests run in their own order: no test holds anything of the order.
+            "--shuffle" => {}
+            "--shuffle-seed" => {
+                value_of(name)?;
+            }
             "-q" | "--quiet" => out.quiet = true,
             "--list" => out.list = true,
             other => {
@@ -132,19 +137,21 @@ pub fn run_all(
                     let Some(test) = tests.get(at) else {
                         break;
                     };
+                    let began = Instant::now();
                     let answer = catch_unwind(AssertUnwindSafe(|| match test.run {
                         Run::Hub(run) => run(adapter),
                         Run::Own(run) => run(),
                     }));
+                    let took = began.elapsed().as_secs_f64();
                     let mut out = out.lock().unwrap_or_else(|e| e.into_inner());
                     match answer {
                         Ok(()) => {
                             if !quiet {
-                                let _ = writeln!(out, "test {} ... ok", test.name);
+                                let _ = writeln!(out, "test {} ... ok <{took:.3}s>", test.name);
                             }
                         }
                         Err(payload) => {
-                            let _ = writeln!(out, "test {} ... FAILED", test.name);
+                            let _ = writeln!(out, "test {} ... FAILED <{took:.3}s>", test.name);
                             let _ = out.flush();
                             failed
                                 .lock()

@@ -110,6 +110,45 @@ pub struct Readme {
     pub named: BTreeMap<String, BTreeSet<String>>,
     /// The headings of the sections outside the contract, in their order.
     pub sections: Vec<String>,
+    /// Of each reason a table of reasons gives an `index` cell, whether each of its rows says
+    /// the refusal names an index: no, where the cell holds the contract's word `absent`, or
+    /// `none`, `no index` or `no position`.
+    pub indexes: BTreeMap<String, BTreeSet<bool>>,
+}
+
+/// The words of an `index` cell that say a refusal names no index.
+pub const NO_INDEX: [&str; 4] = ["absent", "none", "no index", "no position"];
+
+/// Of each reason a table with an `index` column gives, whether its rows say it names an index.
+fn reason_indexes(lines: &[&str]) -> BTreeMap<String, BTreeSet<bool>> {
+    let mut out: BTreeMap<String, BTreeSet<bool>> = BTreeMap::new();
+    for (heading, section) in sections_outside(lines) {
+        if heading == WRITER_REASONS_HEADING {
+            continue;
+        }
+        for (head, rows) in tables_of(&section) {
+            let Some(reason) = head.iter().position(|h| h == "Reason") else {
+                continue;
+            };
+            let Some(index) = head
+                .iter()
+                .position(|h| h.trim_matches('`').eq_ignore_ascii_case("index"))
+            else {
+                continue;
+            };
+            for row in &rows {
+                let cell = row
+                    .get(index)
+                    .map(|c| c.trim().trim_matches('`').to_lowercase());
+                let Some(cell) = cell else { continue };
+                let states = !NO_INDEX.contains(&cell.as_str());
+                for name in leading_names(row.get(reason).map_or("", String::as_str)) {
+                    out.entry(name).or_default().insert(states);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// A figure as `ltr8cases.py` reads one: `N` or `N,NNN`, with an optional ` KiB` or ` MiB`.
@@ -787,6 +826,7 @@ pub fn read_readme(text: Option<&str>) -> Result<Readme, Vec<String>> {
         ));
     }
     let (tabled, given, named) = tabled(&lines);
+    readme.indexes = reason_indexes(&lines);
     readme.tabled = tabled;
     readme.given = given;
     readme.named = named;

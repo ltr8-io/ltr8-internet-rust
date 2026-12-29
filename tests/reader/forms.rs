@@ -1,11 +1,13 @@
 //! The forms a case's text is asked in: whole, in its own allocation, and as a slice of a larger
 //! text with surroundings on either side, as a `&str` and as octets.
 //!
-//! The surroundings of a `&str` hold a character past U+FFFF and one beyond ASCII; those of octets
-//! hold octets that are no UTF-8 and the UTF-8 of a character past U+FFFF. They are chosen from
-//! characters no case of the hub holds, so that no answer is one of the surroundings' own. A text
-//! is also asked among its own characters (its first three times before it and its last three
-//! times after), so that a read that runs on past its range's end reads what continues the text.
+//! The surroundings of a `&str` hold a character past U+FFFF and one beyond ASCII, the one past
+//! U+FFFF, of four octets, directly beside the range on either side; those of octets hold octets
+//! that are no UTF-8, directly beside the range, and the UTF-8 of a character past U+FFFF. They
+//! are chosen from characters no case of the hub holds, so that no answer is one of the
+//! surroundings' own. A text is also asked among its own characters (its first three times before
+//! it and its last three times after), so that a read that runs on past its range's end reads what
+//! continues the text.
 
 use std::collections::BTreeSet;
 
@@ -20,10 +22,10 @@ const BEFORE: [&str; 4] = [
     "\u{FE}\u{10FFFD}",
 ];
 const AFTER: [&str; 4] = [
-    "\u{B6}\u{1F980}",
-    "\u{2021}\u{1F601}",
-    "\u{2604}\u{1D11F}",
-    "\u{FD}\u{10FFFC}",
+    "\u{1F980}\u{B6}",
+    "\u{1F601}\u{2021}",
+    "\u{1D11F}\u{2604}",
+    "\u{10FFFC}\u{FD}",
 ];
 
 /// The name of the form among a text's own characters.

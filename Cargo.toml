@@ -39,3 +39,8 @@ missing_debug_implementations = "deny"
 missing_docs = "deny"
 # The library forbids it in `src/lib.rs`. The one test that counts allocations allows it.
 unsafe_code = "deny"
+
+# The suite of the hub is judged by the tests in a build of opt-level 1, which takes a fraction of
+# the time of one of 0. A profile of the package itself changes nothing a dependent builds.
+[profile.test]
+opt-level = 1

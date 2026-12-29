@@ -31,12 +31,13 @@ mod counts;
 
 use crate::asks;
 use crate::reader::adapter::{
-    Adapter, Kind, Listing, Made, MadeRefusal, Options, Pin, PortError, ReadEntry, Refusal, Said,
-    Section, Shape, Target, WriteEntry, WriteText, any_shape, boolean_shape, integer_shape,
-    text_shape,
+    Adapter, Handed, Kind, Listing, Made, MadeRefusal, Member, Options, Pin, PortError, Refusal,
+    Said, Section, Shape, Unstated, WriteEntry, WriteText, any_shape, boolean_shape, handing,
+    integer_shape, text_shape,
 };
 use crate::reader::json::Json;
 use crate::reader::judge::{Asks, Format};
+use crate::reader::suite::Case;
 
 // Each format's `STANDARD` is a `const` item, which these compile only where it is.
 const _: Ipv4AddressFormat = Ipv4AddressFormat::STANDARD;
@@ -50,6 +51,68 @@ const _: HostPortFormat = HostPortFormat::STANDARD;
 const _: MailboxFormat = MailboxFormat::STANDARD;
 const _: IriFormat = IriFormat::STANDARD;
 const _: UriTemplateFormat = UriTemplateFormat::STANDARD;
+
+const OCTETS_VALUE: &str = "the value's own octets, asked by the write of the value as write and \
+                            is_writable";
+
+const NO_TEXT_FORM: &str = "no form of a text: the &str the surface reads is of the answer or of a \
+                            closure's argument, and the member takes no text";
+
+const NO_ANSWER_FORM: Member = Member::Unasked(NO_TEXT_FORM);
+
+/// Of each type of the crate a read answers, its public functions and constants.
+fn value_members() -> Vec<(&'static str, &'static [(&'static str, Member)])> {
+    vec![
+        (
+            "HostName",
+            &[
+                ("ascii", Member::Asked),
+                ("ascii(&str)", NO_ANSWER_FORM),
+                ("unicode", Member::Asked),
+                ("unicode(&str)", NO_ANSWER_FORM),
+                ("is_internationalized", Member::Asked),
+            ],
+        ),
+        (
+            "HostPort",
+            &[
+                ("new", Member::Asked),
+                ("host", Member::Asked),
+                ("port", Member::Asked),
+            ],
+        ),
+        (
+            "Mailbox",
+            &[
+                ("local_part", Member::Asked),
+                ("local_part(&str)", NO_ANSWER_FORM),
+                ("domain", Member::Asked),
+                ("domain(&str)", NO_ANSWER_FORM),
+            ],
+        ),
+        (
+            "Iri",
+            &[
+                ("scheme", Member::Asked),
+                ("scheme(&str)", NO_ANSWER_FORM),
+                ("userinfo", Member::Asked),
+                ("userinfo(&str)", NO_ANSWER_FORM),
+                ("host", Member::Asked),
+                ("host(&str)", NO_ANSWER_FORM),
+                ("host_kind", Member::Asked),
+                ("port", Member::Asked),
+                ("port(&str)", NO_ANSWER_FORM),
+                ("path", Member::Asked),
+                ("path(&str)", NO_ANSWER_FORM),
+                ("query", Member::Asked),
+                ("query(&str)", NO_ANSWER_FORM),
+                ("fragment", Member::Asked),
+                ("fragment(&str)", NO_ANSWER_FORM),
+                ("is_relative", Member::Asked),
+            ],
+        ),
+    ]
+}
 
 /// The adapter of the port.
 pub fn adapter() -> Adapter {
@@ -105,8 +168,8 @@ pub fn adapter() -> Adapter {
             (
                 "What a refusal holds",
                 Section::Asked(&[
-                    ("uri-reference: held by an altered read", 4680),
-                    ("iri-reference: held by an altered read", 7680),
+                    ("uri-reference: held by an altered read", 5070),
+                    ("iri-reference: held by an altered read", 10302),
                 ]),
             ),
             (
@@ -206,19 +269,18 @@ pub fn adapter() -> Adapter {
             ("idna_property", IDNA),
             ("idna_unicode_version", IDNA),
         ],
-        debug_by_hand: vec![
-            ("AddressParserError", DERIVED_IN_A_MACRO),
-            ("HostNameParserError", DERIVED_IN_A_MACRO),
+        debug_by_hand: vec![],
+        debug_in_macro: vec![
+            ("AddressParserError", "refusal_error"),
+            ("HostNameParserError", "refusal_error"),
         ],
+        value_members: value_members(),
         port_tests: vec![],
     }
 }
 
 const HOST_UNCASED: &str = "a reason of a name, which host-name's cases state; a host is read as a \
                             name by the same read";
-
-const DERIVED_IN_A_MACRO: &str = "derived, by the macro refusal_error! of src/error.rs, whose \
-                                  derive the reader's surface does not read";
 
 const IDNA: &str = "a question of IDNA2008 of one label or code point, which no format of the hub \
                     asks: the port's tests idna_questions and idna_rules hold it";
@@ -680,15 +742,36 @@ fn refusals(type_name: &'static str, rows: &[(Kind, &'static str)]) -> Vec<Refus
             type_name,
             variant,
             names: &[],
+            stands: false,
         })
         .collect()
 }
 
 // The options of a case, as the library takes them.
 
-const UNSTATED: &str = "an option no integer of the library holds: below 0, or past its width";
 const OTHER_FAMILY: &str = "a network of the other family, which the format's network type does \
                             not hold";
+
+/// An integer type of the library's options, by its name and range.
+trait Width: TryFrom<i64> {
+    const NAME: &'static str;
+    const MAX: u64;
+}
+
+impl Width for u8 {
+    const NAME: &'static str = "u8";
+    const MAX: u64 = u8::MAX as u64;
+}
+
+impl Width for u16 {
+    const NAME: &'static str = "u16";
+    const MAX: u64 = u16::MAX as u64;
+}
+
+impl Width for u64 {
+    const NAME: &'static str = "u64";
+    const MAX: u64 = u64::MAX;
+}
 
 fn option<'a>(options: Option<&'a Options>, name: &str) -> Option<&'a Json> {
     options.and_then(|o| o.get(name))
@@ -711,15 +794,26 @@ fn boolean(options: Option<&Options>, name: &str) -> Option<bool> {
     })
 }
 
-/// An integer option in the library's type, or `Err` where the type cannot hold it.
-fn integer<T: TryFrom<i64>>(options: Option<&Options>, name: &str) -> Result<Option<T>, ()> {
+/// An integer option in the library's type, or why the type cannot hold it.
+fn integer<T: Width>(options: Option<&Options>, name: &'static str) -> Result<Option<T>, Unstated> {
     match option(options, name) {
         None => Ok(None),
         Some(v) => {
             let n = v
                 .as_i64()
                 .unwrap_or_else(|| panic!("{name} is {v}, no integer"));
-            T::try_from(n).map(Some).map_err(|_| ())
+            T::try_from(n).map(Some).map_err(|_| {
+                if n < 0 {
+                    Unstated::BelowZero { ty: T::NAME }
+                } else {
+                    Unstated::Outside {
+                        option: name,
+                        ty: T::NAME,
+                        min: 0,
+                        max: T::MAX,
+                    }
+                }
+            })
         }
     }
 }
@@ -741,16 +835,6 @@ fn texts(options: Option<&Options>, name: &str) -> Option<Vec<String>> {
 fn made<F>(built: Result<F, BuildError>) -> Made<F> {
     match built {
         Ok(format) => Made::Format(format),
-        Err(error) => Made::Refused(MadeRefusal::of(&error)),
-    }
-}
-
-/// A format whose type is no `Copy`, held by a reference that lives as long as the run, since the
-/// reader asks a format's type to be `Copy`: a format that holds a list of networks or of schemes
-/// is `Clone` alone.
-fn leaked<F>(built: Result<F, BuildError>) -> Made<&'static F> {
-    match built {
-        Ok(format) => Made::Format(Box::leak(Box::new(format))),
         Err(error) => Made::Refused(MadeRefusal::of(&error)),
     }
 }
@@ -783,24 +867,6 @@ fn text_of(value: &Json) -> Result<&str, &'static str> {
     value
         .as_str()
         .ok_or("a text no Rust string holds, or no text")
-}
-
-/// A text appended to a sink, as a write that answers a `String` is asked into one.
-fn put(into: Target<'_>, text: &str) {
-    match into {
-        Target::Text(s) => s.push_str(text),
-        Target::Octets(s) => s.extend_from_slice(text.as_bytes()),
-    }
-}
-
-/// Whether the text a value function is handed is the text given, by its place.
-fn same(given: &str, t: &[u8]) -> bool {
-    given.as_ptr() == t.as_ptr() && given.len() == t.len()
-}
-
-/// What a value function was handed where it was not what the read was given.
-fn handed_another_text() -> Json {
-    json!("the value function was handed another text than the one given")
 }
 
 fn listing(
@@ -838,26 +904,27 @@ macro_rules! reads {
     };
 }
 
-/// The four reads by a value function, each handed the parts by `$parts`, which is given the
-/// text read as octets beside them.
+/// The four reads by a value function, each handed the parts alone, or the text read as well.
 macro_rules! by_value {
-    ($f:ident, |$($p:ident),+| $parts:expr) => {{
-        $f.reads.push(asks!(by_value_str => |f, t, k| f.read_value(t, |$($p),+| {
-            let t: &[u8] = t.as_bytes();
-            k($parts(t))
-        })));
-        $f.reads.push(asks!(by_value_octets => |f, t, k| f.read_value(t, |$($p),+| {
-            let t: &[u8] = t;
-            k($parts(t))
-        })));
-        $f.reads.push(asks!(quiet_by_value_str => |f, t, k| f.try_read_value(t, |$($p),+| {
-            let t: &[u8] = t.as_bytes();
-            k($parts(t))
-        })));
-        $f.reads.push(asks!(quiet_by_value_octets => |f, t, k| f.try_read_value(t, |$($p),+| {
-            let t: &[u8] = t;
-            k($parts(t))
-        })));
+    ($f:ident, alone |$($p:ident),+| $parts:expr) => {{
+        $f.reads.push(asks!(by_value_str(Handed::ValueAlone) => |f, t, k| f.read_value(t,
+            |$($p),+| k($parts))));
+        $f.reads.push(asks!(by_value_octets(Handed::ValueAlone) => |f, t, k| f.read_value(t,
+            |$($p),+| k($parts))));
+        $f.reads.push(asks!(quiet_by_value_str(Handed::ValueAlone) => |f, t, k| f.try_read_value(t,
+            |$($p),+| k($parts))));
+        $f.reads.push(asks!(quiet_by_value_octets(Handed::ValueAlone) => |f, t, k|
+            f.try_read_value(t, |$($p),+| k($parts))));
+    }};
+    ($f:ident, text $given:ident, |$($p:ident),+| $parts:expr) => {{
+        $f.reads.push(asks!(by_value_str(Handed::Text) => |f, t, k| f.read_value(t,
+            |$($p),+| k(handing($parts, $given.as_bytes())))));
+        $f.reads.push(asks!(by_value_octets(Handed::Text) => |f, t, k| f.read_value(t,
+            |$($p),+| k(handing($parts, $given.as_bytes())))));
+        $f.reads.push(asks!(quiet_by_value_str(Handed::Text) => |f, t, k| f.try_read_value(t,
+            |$($p),+| k(handing($parts, $given.as_bytes())))));
+        $f.reads.push(asks!(quiet_by_value_octets(Handed::Text) => |f, t, k| f.try_read_value(t,
+            |$($p),+| k(handing($parts, $given.as_bytes())))));
     }};
 }
 
@@ -887,7 +954,7 @@ macro_rules! address {
         $width:literal, $reasons:expr
     ) => {
         fn $fn() -> Box<dyn Asks> {
-            fn make(options: Option<&Options>) -> Made<&'static $format> {
+            fn make(options: Option<&Options>) -> Made<$format> {
                 known(options, &["within", "excluding"]);
                 let mut b = $format::builder();
                 for (name, within) in [("within", true), ("excluding", false)] {
@@ -896,7 +963,12 @@ macro_rules! address {
                         for t in &list {
                             match $network::parse(t.as_str()) {
                                 Ok(n) => networks.push(n),
-                                Err(_) => return Made::Unstated(OTHER_FAMILY),
+                                Err(_) => {
+                                    return Made::Unstated(Unstated::OfType {
+                                        option: name,
+                                        why: OTHER_FAMILY,
+                                    });
+                                }
                             }
                         }
                         b = if within {
@@ -906,7 +978,7 @@ macro_rules! address {
                         };
                     }
                 }
-                leaked(b.build())
+                made(b.build())
             }
             fn value(v: &Json) -> Result<$addr, &'static str> {
                 let octets: [u8; $width] = unhex(text_of(v)?)?
@@ -924,7 +996,7 @@ macro_rules! address {
             );
             let mut f = Format::new($name, l, make, value, fields);
             f.options_refusal = "BuildError";
-            f.standard = Some(("STANDARD", Box::leak(Box::new($format::STANDARD))));
+            f.standard = Some(("STANDARD", $format::STANDARD));
             f.rebuilt = Some(|f| {
                 let mut b = $format::builder();
                 if let Some(n) = f.within() {
@@ -933,19 +1005,19 @@ macro_rules! address {
                 if let Some(n) = f.excluding() {
                     b = b.excluding(n);
                 }
-                Box::leak(Box::new(b.build().expect("the options of a format make it again")))
+                b.build().expect("the options of a format make it again")
             });
             f.reads = reads!(fields);
-            by_value!(f, |bits| |_: &[u8]| json!(hex(&bits.to_be_bytes())));
-            let write: WriteEntry<&'static $format, $addr> = asks!(write | f, v, s | f.write(s, *v));
+            by_value!(f, alone |bits| json!(hex(&bits.to_be_bytes())));
+            let write: WriteEntry<$format, $addr> = asks!(write | f, v, s | f.write(s, *v));
             f.writes
                 .push(asks!(check write, value => |f, v| f.is_writable(*v)));
             let parts: fn(&$addr) -> Option<$bits> = |v| Some($bits::from(*v));
-            let write: WriteEntry<&'static $format, $addr> =
+            let write: WriteEntry<$format, $addr> =
                 asks!(parts parts => |f, p, s| f.write_parts(s, *p));
             f.writes
                 .push(asks!(check write, parts parts => |f, p| f.is_writable_parts(*p)));
-            let text: WriteText<&'static $format> = asks!(text | f, t, s | f.write_str(s, t));
+            let text: WriteText<$format> = asks!(text | f, t, s | f.write_str(s, t));
             f.write_text = Some(asks!(check text, text => |f, t| f.is_writable_str(t)));
             f.refusals = refusals(
                 "AddressParserError",
@@ -1020,12 +1092,11 @@ macro_rules! network_value {
 macro_rules! cidr {
     ($fn:ident, $name:literal, $network:ident, $addr:ident, $width:literal) => {
         /// The plain network: the network's own read, check and text, which keep its host bits
-        /// and take no option. Its format is the network type, whose own functions these are.
+        /// and take no option. Its format is none: these are the network type's own functions.
         fn $fn() -> Box<dyn Asks> {
-            fn make(options: Option<&Options>) -> Made<$network> {
+            fn make(options: Option<&Options>) -> Made<()> {
                 known(options, &[]);
-                Made::Format($network::from_str("0.0.0.0/0").or_else(|_| $network::from_str("::/0"))
-                    .expect("a network of no bits"))
+                Made::Format(())
             }
             fn fields(v: &$network) -> Json {
                 network_json(&v.address().octets(), v.prefix_length())
@@ -1035,10 +1106,9 @@ macro_rules! cidr {
             let mut f = Format::new($name, l, make, network_value!($network, $addr, $width), fields);
             f.reads.push(asks!(read_str, fields => |f, t| $network::parse(t)));
             f.reads.push(asks!(read_octets, fields => |f, t| $network::parse(t)));
-            f.reads
-                .push(ReadEntry::check_str("is_valid", |_, t| $network::is_valid(t)));
-            f.reads
-                .push(ReadEntry::check_octets("is_valid", |_, t| $network::is_valid(t)));
+            f.reads.push(asks!(check_str => |f, t| $network::is_valid(t)));
+            f.reads.push(asks!(check_octets => |f, t| $network::is_valid(t)));
+            f.receiver = Some(std::any::type_name::<$network>());
             f.reads
                 .push(asks!(read_str, fields => |f, t| $network::from_str(t)).standard_only());
             f.writes.push(asks!(shown => |v| v.to_string()));
@@ -1078,18 +1148,18 @@ macro_rules! network_format {
         $width:literal
     ) => {
         fn $fn() -> Box<dyn Asks> {
-            fn make(options: Option<&Options>) -> Made<&'static $format> {
+            fn make(options: Option<&Options>) -> Made<$format> {
                 known(options, &["min_prefix", "max_prefix", "within", "excluding"]);
                 let mut b = $format::builder();
                 match integer::<u8>(options, "min_prefix") {
                     Ok(Some(n)) => b = b.min_prefix(n),
                     Ok(None) => {}
-                    Err(()) => return Made::Unstated(UNSTATED),
+                    Err(cause) => return Made::Unstated(cause),
                 }
                 match integer::<u8>(options, "max_prefix") {
                     Ok(Some(n)) => b = b.max_prefix(n),
                     Ok(None) => {}
-                    Err(()) => return Made::Unstated(UNSTATED),
+                    Err(cause) => return Made::Unstated(cause),
                 }
                 for (name, within) in [("within", true), ("excluding", false)] {
                     if let Some(list) = texts(options, name) {
@@ -1097,7 +1167,12 @@ macro_rules! network_format {
                         for t in &list {
                             match $network::parse(t.as_str()) {
                                 Ok(n) => networks.push(n),
-                                Err(_) => return Made::Unstated(OTHER_FAMILY),
+                                Err(_) => {
+                                    return Made::Unstated(Unstated::OfType {
+                                        option: name,
+                                        why: OTHER_FAMILY,
+                                    });
+                                }
                             }
                         }
                         b = if within {
@@ -1107,7 +1182,7 @@ macro_rules! network_format {
                         };
                     }
                 }
-                leaked(b.build())
+                made(b.build())
             }
             fn fields(v: &$network) -> Json {
                 network_json(&v.address().octets(), v.prefix_length())
@@ -1124,7 +1199,7 @@ macro_rules! network_format {
             );
             let mut f = Format::new($name, l, make, network_value!($network, $addr, $width), fields);
             f.options_refusal = "BuildError";
-            f.standard = Some(("STANDARD", Box::leak(Box::new($format::STANDARD))));
+            f.standard = Some(("STANDARD", $format::STANDARD));
             f.rebuilt = Some(|f| {
                 let mut b = $format::builder()
                     .min_prefix(f.min_prefix())
@@ -1135,31 +1210,39 @@ macro_rules! network_format {
                 if let Some(n) = f.excluding() {
                     b = b.excluding(n);
                 }
-                Box::leak(Box::new(b.build().expect("the options of a format make it again")))
+                b.build().expect("the options of a format make it again")
             });
             f.reads = reads!(fields);
-            by_value!(f, |bits, length| |_: &[u8]| network_json(&bits.to_be_bytes(), length));
-            let write: WriteEntry<&'static $format, $network> = asks!(write | f, v, s | f.write(s, *v));
+            by_value!(f, alone |bits, length| network_json(&bits.to_be_bytes(), length));
+            let write: WriteEntry<$format, $network> = asks!(write | f, v, s | f.write(s, *v));
             f.writes
                 .push(asks!(check write, value => |f, v| f.is_writable(*v)));
             let parts: fn(&$network) -> Option<($bits, u8)> =
                 |v| Some(($bits::from(v.address()), v.prefix_length()));
-            let write: WriteEntry<&'static $format, $network> =
+            let write: WriteEntry<$format, $network> =
                 asks!(parts parts => |f, p, s| f.write_parts(s, p.0, p.1));
             f.writes
                 .push(asks!(check write, parts parts => |f, p| f.is_writable_parts(p.0, p.1)));
-            let text: WriteText<&'static $format> = asks!(text | f, t, s | f.write_str(s, t));
+            let text: WriteText<$format> = asks!(text | f, t, s | f.write_str(s, t));
             f.write_text = Some(asks!(check text, text => |f, t| f.is_writable_str(t)));
             f.refusals = refusals(
                 "NetworkParserError",
                 &[
                     (Kind::Syntax, "Syntax"),
-                    (Kind::Constraint, "HostBits"),
                     (Kind::Constraint, "Bound"),
                     (Kind::Constraint, "Constraint"),
                     (Kind::Unwritable, "Unwritable"),
                 ],
             );
+            // The rule in force whatever the options, a variant of its own that the hub names
+            // zero_host_bits.
+            f.refusals.push(Refusal {
+                kind: Kind::Constraint,
+                type_name: "NetworkParserError",
+                variant: "HostBits",
+                names: &["zero_host_bits"],
+                stands: true,
+            });
             f.unasked = made_members(&[
                 "builder",
                 "STANDARD",
@@ -1247,7 +1330,7 @@ macro_rules! eui_format {
                 .push(asks!(quiet_str, octets => |f, t| f.try_read_u64(t)));
             f.reads
                 .push(asks!(quiet_octets, octets => |f, t| f.try_read_u64(t)));
-            by_value!(f, |n| |_: &[u8]| {
+            by_value!(f, alone |n| {
                 let bytes = u64::to_be_bytes(n);
                 let width = if $width == EuiWidth::Eui48 { 6 } else { 8 };
                 json!(hex(&bytes[8 - width..]))
@@ -1270,6 +1353,10 @@ macro_rules! eui_format {
                 ("width", MADE_BY),
                 ("STANDARD", "the format of EUI-48, which make builds again"),
                 ("new", "the format of a width, which make builds again"),
+                // The value is octets, which the write of the value asks: write and is_writable
+                // take no text, though the surface reads their &[u8] as a form of one.
+                ("write(octets)", OCTETS_VALUE),
+                ("is_writable(octets)", OCTETS_VALUE),
             ];
             f.reaches = vec![
                 "EuiFormatBuilder",
@@ -1360,11 +1447,7 @@ fn host_name() -> Box<dyn Asks> {
             .expect("the options of a format make it again")
     });
     f.reads = reads!(name_json);
-    by_value!(f, |given, idn| |t: &[u8]| if same(given, t) {
-        name_parts(given, idn)
-    } else {
-        handed_another_text()
-    });
+    by_value!(f, text given, |given, idn| name_parts(given, idn));
     f.reads
         .push(asks!(read_str, name_json => |f, t| HostName::from_str(t)).standard_only());
     let write: WriteEntry<HostNameFormat, HostName> = asks!(write | f, v, s | f.write(s, v));
@@ -1403,14 +1486,9 @@ fn host_json(host: &Host) -> Json {
 }
 
 /// A host as a value function's parts give it, of the text read, which a name's text must lie in.
-fn host_parts_json(parts: HostParts<'_>, t: &[u8]) -> Json {
+fn host_parts_json(parts: HostParts<'_>) -> Json {
     match parts {
         HostParts::Name { text, idn } => {
-            let start = t.as_ptr() as usize;
-            let at = text.as_ptr() as usize;
-            if at < start || at + text.len() > start + t.len() {
-                return handed_another_text();
-            }
             let mut v = name_parts(text, idn);
             if let Some(map) = v.as_object_mut() {
                 map.insert("kind".into(), json!("name"));
@@ -1504,7 +1582,7 @@ fn host() -> Box<dyn Asks> {
     f.options_refusal = "BuildError";
     f.standard = Some(("STANDARD", HostFormat::STANDARD));
     f.reads = reads!(host_json);
-    by_value!(f, |parts| |t: &[u8]| host_parts_json(parts, t));
+    by_value!(f, alone | parts | host_parts_json(parts));
     f.reads
         .push(asks!(read_str, host_json => |f, t| Host::from_str(t)).standard_only());
     let write: WriteEntry<HostFormat, Host> = asks!(write | f, v, s | f.write(s, v));
@@ -1574,12 +1652,12 @@ fn host_port() -> Box<dyn Asks> {
         match integer::<u16>(options, "min_port") {
             Ok(Some(n)) => b = b.min_port(n),
             Ok(None) => {}
-            Err(()) => return Made::Unstated(UNSTATED),
+            Err(cause) => return Made::Unstated(cause),
         }
         match integer::<u16>(options, "max_port") {
             Ok(Some(n)) => b = b.max_port(n),
             Ok(None) => {}
-            Err(()) => return Made::Unstated(UNSTATED),
+            Err(cause) => return Made::Unstated(cause),
         }
         made(b.build())
     }
@@ -1606,14 +1684,18 @@ fn host_port() -> Box<dyn Asks> {
             .expect("the options of a format make it again")
     });
     f.reads = reads!(host_port_json);
-    by_value!(f, |parts, port| |t: &[u8]| {
-        let mut map = Map::new();
-        map.insert("host".into(), host_parts_json(parts, t));
-        if let Some(port) = port {
-            map.insert("port".into(), json!(port));
+    by_value!(
+        f,
+        alone | parts,
+        port | {
+            let mut map = Map::new();
+            map.insert("host".into(), host_parts_json(parts));
+            if let Some(port) = port {
+                map.insert("port".into(), json!(port));
+            }
+            Value::Object(map)
         }
-        Value::Object(map)
-    });
+    );
     f.reads
         .push(asks!(read_str, host_port_json => |f, t| HostPort::from_str(t)).standard_only());
     let write: WriteEntry<HostPortFormat, HostPort> = asks!(write | f, v, s | f.write(s, v));
@@ -1690,12 +1772,12 @@ fn mailbox() -> Box<dyn Asks> {
         match integer::<u64>(options, "min_length") {
             Ok(Some(n)) => b = b.min_length(n),
             Ok(None) => {}
-            Err(()) => return Made::Unstated(UNSTATED),
+            Err(cause) => return Made::Unstated(cause),
         }
         match integer::<u64>(options, "max_length") {
             Ok(Some(n)) => b = b.max_length(n),
             Ok(None) => {}
-            Err(()) => return Made::Unstated(UNSTATED),
+            Err(cause) => return Made::Unstated(cause),
         }
         if let Some(allow) = boolean(options, "allow_dot_atom_domain") {
             b = b.allow_dot_atom_domain(allow);
@@ -1739,14 +1821,11 @@ fn mailbox() -> Box<dyn Asks> {
         b.build().expect("the options of a format make it again")
     });
     f.reads = reads!(mailbox_json);
-    by_value!(
-        f,
-        |given, at| |t: &[u8]| if same(given, t) && given.is_char_boundary(at) {
-            json!({"domain": &given[at + 1..], "local_part": &given[..at]})
-        } else {
-            handed_another_text()
-        }
-    );
+    by_value!(f, text given, |given, at| if given.is_char_boundary(at) {
+        json!({"domain": &given[at + 1..], "local_part": &given[..at]})
+    } else {
+        json!("an index of the at sign inside a character")
+    });
     f.reads
         .push(asks!(read_str, mailbox_json => |f, t| Mailbox::from_str(t)).standard_only());
     let write: WriteEntry<MailboxFormat, Mailbox> = asks!(write | f, v, s | f.write(s, v));
@@ -1845,8 +1924,42 @@ fn iri_parts_json(given: &str, parts: IriParts) -> Json {
     Value::Object(map)
 }
 
+/// Where a reference's scheme ends, at its `:`, which a refusal of an option carries: of a case
+/// refused for `allow_relative`, `schemes` or `allow_fragment`, and of none other.
+fn scheme_end_of(case: &Case) -> BTreeMap<String, Json> {
+    let options = ["allow_relative", "schemes", "allow_fragment"];
+    let mut out = BTreeMap::new();
+    if !case
+        .refused_str("constraint")
+        .is_some_and(|c| options.contains(&c))
+    {
+        return out;
+    }
+    let t: &[u8] = match (case.input_str(), &case.octets) {
+        (Some(text), _) => text.as_bytes(),
+        (None, Some(octets)) => octets,
+        _ => return out,
+    };
+    let hier_end = t
+        .iter()
+        .position(|&c| c == b'?' || c == b'#')
+        .unwrap_or(t.len());
+    let mut end = None;
+    if hier_end > 0 && t[0].is_ascii_alphabetic() {
+        let mut i = 1;
+        while i < hier_end && (t[i].is_ascii_alphanumeric() || matches!(t[i], b'+' | b'-' | b'.')) {
+            i += 1;
+        }
+        if i < hier_end && t[i] == b':' {
+            end = Some(i);
+        }
+    }
+    out.insert("scheme_end".into(), json!(end));
+    out
+}
+
 fn reference(name: &'static str, grammar: IriGrammar) -> Box<dyn Asks> {
-    fn make_with(options: Option<&Options>, grammar: IriGrammar) -> Made<&'static IriFormat> {
+    fn make_with(options: Option<&Options>, grammar: IriGrammar) -> Made<IriFormat> {
         known(
             options,
             &[
@@ -1861,12 +1974,12 @@ fn reference(name: &'static str, grammar: IriGrammar) -> Box<dyn Asks> {
         match integer::<u64>(options, "min_length") {
             Ok(Some(n)) => b = b.min_length(n),
             Ok(None) => {}
-            Err(()) => return Made::Unstated(UNSTATED),
+            Err(cause) => return Made::Unstated(cause),
         }
         match integer::<u64>(options, "max_length") {
             Ok(Some(n)) => b = b.max_length(n),
             Ok(None) => {}
-            Err(()) => return Made::Unstated(UNSTATED),
+            Err(cause) => return Made::Unstated(cause),
         }
         if let Some(allow) = boolean(options, "allow_relative") {
             b = b.allow_relative(allow);
@@ -1878,7 +1991,7 @@ fn reference(name: &'static str, grammar: IriGrammar) -> Box<dyn Asks> {
         if let Some(allow) = boolean(options, "allow_fragment") {
             b = b.allow_fragment(allow);
         }
-        leaked(b.build())
+        made(b.build())
     }
     let mut l = listing(
         &[
@@ -1902,7 +2015,7 @@ fn reference(name: &'static str, grammar: IriGrammar) -> Box<dyn Asks> {
     l.writes_by_text = true;
     l.text_constraints = vec!["min_length", "max_length"];
     l.defaults = vec!["max_length"];
-    let make: fn(Option<&Options>) -> Made<&'static IriFormat> = if grammar == IriGrammar::Uri {
+    let make: fn(Option<&Options>) -> Made<IriFormat> = if grammar == IriGrammar::Uri {
         |o| make_with(o, IriGrammar::Uri)
     } else {
         |o| make_with(o, IriGrammar::Iri)
@@ -1916,7 +2029,7 @@ fn reference(name: &'static str, grammar: IriGrammar) -> Box<dyn Asks> {
     );
     f.options_refusal = "BuildError";
     if grammar == IriGrammar::Iri {
-        f.standard = Some(("STANDARD", Box::leak(Box::new(IriFormat::STANDARD))));
+        f.standard = Some(("STANDARD", IriFormat::STANDARD));
     }
     f.rebuilt = Some(|f| {
         let mut b = IriFormat::builder()
@@ -1929,22 +2042,17 @@ fn reference(name: &'static str, grammar: IriGrammar) -> Box<dyn Asks> {
             let schemes: Vec<&str> = schemes.iter().map(|s| &**s).collect();
             b = b.schemes(&schemes);
         }
-        Box::leak(Box::new(
-            b.build().expect("the options of a format make it again"),
-        ))
+        b.build().expect("the options of a format make it again")
     });
     f.reads = reads!(iri_json);
-    by_value!(f, |given, parts| |t: &[u8]| if same(given, t) {
-        iri_parts_json(given, parts)
-    } else {
-        handed_another_text()
-    });
-    let write: WriteEntry<&'static IriFormat, Iri> = asks!(write | f, v, s | f.write(s, v));
+    by_value!(f, text given, |given, parts| iri_parts_json(given, parts));
+    let write: WriteEntry<IriFormat, Iri> = asks!(write | f, v, s | f.write(s, v));
     f.writes
         .push(asks!(check write, value => |f, v| f.is_writable(v)));
     f.writes.push(asks!(shown => |v| v.to_string()));
-    let text: WriteText<&'static IriFormat> = asks!(text | f, t, s | f.write_str(s, t));
+    let text: WriteText<IriFormat> = asks!(text | f, t, s | f.write_str(s, t));
     f.write_text = Some(asks!(check text, text => |f, t| f.is_writable_str(t)));
+    f.value_figures = Some(scheme_end_of);
     f.refusals = refusals(
         "IriParserError",
         &[
@@ -2010,17 +2118,17 @@ fn template() -> Box<dyn Asks> {
         match integer::<u64>(options, "min_length") {
             Ok(Some(n)) => b = b.min_length(n),
             Ok(None) => {}
-            Err(()) => return Made::Unstated(UNSTATED),
+            Err(cause) => return Made::Unstated(cause),
         }
         match integer::<u64>(options, "max_length") {
             Ok(Some(n)) => b = b.max_length(n),
             Ok(None) => {}
-            Err(()) => return Made::Unstated(UNSTATED),
+            Err(cause) => return Made::Unstated(cause),
         }
         match integer::<u8>(options, "max_level") {
             Ok(Some(n)) => b = b.max_level(n),
             Ok(None) => {}
-            Err(()) => return Made::Unstated(UNSTATED),
+            Err(cause) => return Made::Unstated(cause),
         }
         made(b.build())
     }
@@ -2057,14 +2165,11 @@ fn template() -> Box<dyn Asks> {
     });
     f.reads = reads!(template_json);
     // The parts are the text and its level: the variables are read again of the text.
-    by_value!(
-        f,
-        |given, level| |t: &[u8]| match widest_template().read(given) {
-            Ok(read) if same(given, t) && read.level() == level => template_json(&read),
-            Ok(_) => json!("the value function was handed another text or level"),
-            Err(_) => json!("the value function was handed a text that is no template"),
-        }
-    );
+    by_value!(f, text given, |given, level| match widest_template().read(given) {
+        Ok(read) if read.level() == level => template_json(&read),
+        Ok(_) => json!("the value function was handed another level"),
+        Err(_) => json!("the value function was handed a text that is no template"),
+    });
     let write: WriteEntry<UriTemplateFormat, UriTemplate> = asks!(write | f, v, s | f.write(s, v));
     f.writes
         .push(asks!(check write, value => |f, v| f.is_writable(v)));
@@ -2160,14 +2265,10 @@ fn expansion_json(v: &Expansion) -> Json {
 
 fn expansion() -> Box<dyn Asks> {
     // The expansion takes no option, and is a function of the template, which the value holds:
-    // its format is the template's type, whose function it is.
-    fn make(options: Option<&Options>) -> Made<&'static UriTemplate> {
+    // its format is none, and the template's type is the receiver of its call.
+    fn make(options: Option<&Options>) -> Made<()> {
         known(options, &[]);
-        Made::Format(Box::leak(Box::new(
-            UriTemplateFormat::STANDARD
-                .read("")
-                .expect("the empty template"),
-        )))
+        Made::Format(())
     }
     let mut l = listing(&[], &[], &[]);
     l.writes = false;
@@ -2180,14 +2281,15 @@ fn expansion() -> Box<dyn Asks> {
         expansion_of,
         expansion_json,
     );
-    f.writes
-        .push(WriteEntry::value("expand", |_, v: &Expansion, into| {
-            v.template
-                .expand(|name| v.variables.get(name).cloned())
-                .map(|text| put(into, &text))
-        }));
+    f.writes.push(asks!(
+        answers | f,
+        v | UriTemplate::expand(&v.template, |name| v.variables.get(name).cloned())
+    ));
+    f.receiver = Some(std::any::type_name::<UriTemplate>());
     f.refusals = refusals("ExpansionError", &[(Kind::Unwritable, "Refused")]);
     f.unasked = vec![
+        // The &str of the lookup's own signature, which the surface reads as a form of a text.
+        ("expand(&str)", NO_TEXT_FORM),
         ("level", "read by the template's fields, of uri-template"),
         (
             "variables",
@@ -2234,10 +2336,7 @@ fn punycode() -> Box<dyn Asks> {
         .push(asks!(read_str, fields => |f, t| decode_punycode(t)));
     f.reads
         .push(asks!(read_octets, fields => |f, t| decode_punycode(t)));
-    f.writes.push(WriteEntry::value(
-        "encode_punycode",
-        |_, v: &String, into| encode_punycode(v).map(|text| put(into, &text)),
-    ));
+    f.writes.push(asks!(answers | f, v | encode_punycode(v)));
     f.refusals = refusals(
         "PunycodeError",
         &[(Kind::Syntax, "Syntax"), (Kind::Limit, "Limit")],

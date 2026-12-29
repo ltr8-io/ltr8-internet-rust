@@ -247,9 +247,14 @@ pub fn number_fault(value: &Json) -> Option<String> {
 /// number is the integer it states.
 pub fn same_json(a: &Json, b: &Json) -> bool {
     match (a, b) {
+        // A number of the same type alone: an integer is no float of its value.
         (Value::Number(x), Value::Number(y)) => match (x.as_i64(), y.as_i64()) {
             (Some(x), Some(y)) => x == y,
-            _ => x.as_u64().is_some() && x.as_u64() == y.as_u64(),
+            _ if x.is_u64() && y.is_u64() => x.as_u64() == y.as_u64(),
+            _ if x.is_f64() && y.is_f64() => {
+                x.as_f64().map(f64::to_bits) == y.as_f64().map(f64::to_bits)
+            }
+            _ => false,
         },
         (Value::Array(x), Value::Array(y)) => {
             x.len() == y.len() && x.iter().zip(y).all(|(a, b)| same_json(a, b))

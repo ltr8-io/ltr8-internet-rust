@@ -1,18 +1,75 @@
 //! The figures of a run of the hub's suite at its pin, as the reader counts them.
+//!
+//! No figure here holds an adapter that answers for the library itself, as an
+//! entry that calls the value function in its own code and not the library's
+//! read: that is the port's assessor's to read in `adapter.rs`.
 
 use crate::reader::adapter::Counts;
 
-/// The cases judged, those each declaration skips, and each question asked.
+/// What the adapter leaves out, by cause, first; then the cases judged, those each
+/// declaration skips, and each question asked.
 pub const COUNTS: Counts = Counts {
     run: 8956,
+    left_out: &[
+        (
+            "declined: the value's own writer, which no option bounds, of a value case",
+            11,
+        ),
+        (
+            "held by no format: an option below 0, which no u16 holds, so that no program can give it",
+            2,
+        ),
+        (
+            "held by no format: an option below 0, which no u64 holds, so that no program can give it",
+            8,
+        ),
+        (
+            "held by no format: an option below 0, which no u8 holds, so that no program can give it",
+            5,
+        ),
+        (
+            "held by no format: max_level outside the u8 it is, so that no program can give it",
+            1,
+        ),
+        (
+            "held by no format: max_port outside the u16 it is, so that no program can give it",
+            1,
+        ),
+        (
+            "held by no format: min_port outside the u16 it is, so that no program can give it",
+            1,
+        ),
+        (
+            "held by no format: min_prefix outside the u8 it is, so that no program can give it",
+            2,
+        ),
+        (
+            "held by no value: a mailbox's value is its text, which no case states",
+            608,
+        ),
+        (
+            "held by no value: a reference's value is its text, which no case states",
+            1437,
+        ),
+        (
+            "held by no value: a template's value is its text, which no case states",
+            929,
+        ),
+    ],
     skipped: &[("lone_surrogates", 121), ("other_family_network", 25)],
     asked: &[
         ("cidr4-network: STANDARD", 55),
-        ("cidr4-network: held by an altered read", 492),
-        ("cidr4-network: held by no altered read", 546),
+        ("cidr4-network: held by an altered read", 798),
+        ("cidr4-network: held by an altered write", 640),
+        ("cidr4-network: held by no altered read", 240),
+        ("cidr4-network: held by no altered write", 336),
         (
-            "cidr4-network: held by no format: an option no integer of the library holds: below 0, or past its width",
-            3,
+            "cidr4-network: held by no format: an option below 0, which no u8 holds, so that no program can give it",
+            2,
+        ),
+        (
+            "cidr4-network: held by no format: min_prefix outside the u8 it is, so that no program can give it",
+            1,
         ),
         (
             "cidr4-network: is_valid(a range of a str in its own characters)",
@@ -34,6 +91,7 @@ pub const COUNTS: Counts = Counts {
         ("cidr4-network: is_writable_str(a str)", 110),
         ("cidr4-network: make", 296),
         ("cidr4-network: nothing to alter", 36),
+        ("cidr4-network: nothing to alter of a write", 368),
         ("cidr4-network: read again", 58),
         ("cidr4-network: read again, nothing read", 12),
         ("cidr4-network: read back", 42),
@@ -141,13 +199,16 @@ pub const COUNTS: Counts = Counts {
         ("cidr4-network: write_str(a str, Vec<u8> with room)", 110),
         ("cidr4-network: write_str(a str, Vec<u8>)", 110),
         (
+            "cidr4: declined by to_string: the value's own writer, which no option bounds, of a value case",
+            5,
+        ),
+        (
             "cidr4: from_str(a range of a str in its own characters)",
             149,
         ),
         ("cidr4: from_str(a range of a str)", 150),
         ("cidr4: from_str(str)", 150),
-        ("cidr4: held by an altered read", 756),
-        ("cidr4: held by no altered read", 138),
+        ("cidr4: held by an altered read", 894),
         (
             "cidr4: is_valid(a range of a str in its own characters)",
             149,
@@ -169,16 +230,21 @@ pub const COUNTS: Counts = Counts {
         ("cidr4: parse(octets)", 199),
         ("cidr4: parse(str)", 150),
         ("cidr4: read back", 64),
-        ("cidr4: to_string(String with room)", 69),
-        ("cidr4: to_string(String)", 69),
-        ("cidr4: to_string(Vec<u8> with room)", 69),
-        ("cidr4: to_string(Vec<u8>)", 69),
+        ("cidr4: to_string(String with room)", 64),
+        ("cidr4: to_string(String)", 64),
+        ("cidr4: to_string(Vec<u8> with room)", 64),
+        ("cidr4: to_string(Vec<u8>)", 64),
         ("cidr6-network: STANDARD", 47),
-        ("cidr6-network: held by an altered read", 408),
-        ("cidr6-network: held by no altered read", 258),
+        ("cidr6-network: held by an altered read", 666),
+        ("cidr6-network: held by an altered write", 496),
+        ("cidr6-network: held by no altered write", 144),
         (
-            "cidr6-network: held by no format: an option no integer of the library holds: below 0, or past its width",
-            3,
+            "cidr6-network: held by no format: an option below 0, which no u8 holds, so that no program can give it",
+            2,
+        ),
+        (
+            "cidr6-network: held by no format: min_prefix outside the u8 it is, so that no program can give it",
+            1,
         ),
         (
             "cidr6-network: is_valid(a range of a str in its own characters)",
@@ -200,6 +266,7 @@ pub const COUNTS: Counts = Counts {
         ("cidr6-network: is_writable_str(a str)", 65),
         ("cidr6-network: make", 196),
         ("cidr6-network: nothing to alter", 36),
+        ("cidr6-network: nothing to alter of a write", 208),
         ("cidr6-network: read again", 32),
         ("cidr6-network: read again, nothing read", 6),
         ("cidr6-network: read back", 24),
@@ -307,13 +374,16 @@ pub const COUNTS: Counts = Counts {
         ("cidr6-network: write_str(a str, Vec<u8> with room)", 65),
         ("cidr6-network: write_str(a str, Vec<u8>)", 65),
         (
+            "cidr6: declined by to_string: the value's own writer, which no option bounds, of a value case",
+            6,
+        ),
+        (
             "cidr6: from_str(a range of a str in its own characters)",
             110,
         ),
         ("cidr6: from_str(a range of a str)", 111),
         ("cidr6: from_str(str)", 111),
-        ("cidr6: held by an altered read", 774),
-        ("cidr6: held by no altered read", 84),
+        ("cidr6: held by an altered read", 858),
         (
             "cidr6: is_valid(a range of a str in its own characters)",
             110,
@@ -335,13 +405,15 @@ pub const COUNTS: Counts = Counts {
         ("cidr6: parse(octets)", 149),
         ("cidr6: parse(str)", 111),
         ("cidr6: read back", 23),
-        ("cidr6: to_string(String with room)", 29),
-        ("cidr6: to_string(String)", 29),
-        ("cidr6: to_string(Vec<u8> with room)", 29),
-        ("cidr6: to_string(Vec<u8>)", 29),
+        ("cidr6: to_string(String with room)", 23),
+        ("cidr6: to_string(String)", 23),
+        ("cidr6: to_string(Vec<u8> with room)", 23),
+        ("cidr6: to_string(Vec<u8>)", 23),
         ("eui48: STANDARD", 257),
-        ("eui48: held by an altered read", 6516),
-        ("eui48: held by no altered read", 864),
+        ("eui48: held by an altered read", 7344),
+        ("eui48: held by an altered write", 2896),
+        ("eui48: held by no altered read", 36),
+        ("eui48: held by no altered write", 16),
         (
             "eui48: is_valid(a range of a str in its own characters)",
             398,
@@ -360,6 +432,7 @@ pub const COUNTS: Counts = Counts {
         ("eui48: is_writable_str(a str)", 404),
         ("eui48: make", 257),
         ("eui48: nothing to alter", 126),
+        ("eui48: nothing to alter of a write", 48),
         ("eui48: read back", 17),
         ("eui48: read(a range of a str in its own characters)", 398),
         ("eui48: read(a range of a str)", 404),
@@ -468,8 +541,12 @@ pub const COUNTS: Counts = Counts {
         ("eui48: write_str(a str, String)", 404),
         ("eui48: write_str(a str, Vec<u8> with room)", 404),
         ("eui48: write_str(a str, Vec<u8>)", 404),
-        ("eui64: held by an altered read", 2664),
-        ("eui64: held by no altered read", 405),
+        (
+            "eui64: a run of the input in its words, the crate's own",
+            26,
+        ),
+        ("eui64: held by an altered read", 3069),
+        ("eui64: held by an altered write", 1184),
         (
             "eui64: is_valid(a range of a str in its own characters)",
             160,
@@ -488,6 +565,7 @@ pub const COUNTS: Counts = Counts {
         ("eui64: is_writable_str(a str)", 161),
         ("eui64: make", 214),
         ("eui64: nothing to alter", 39),
+        ("eui64: nothing to alter of a write", 8),
         ("eui64: read back", 12),
         ("eui64: read(a range of a str in its own characters)", 160),
         ("eui64: read(a range of a str)", 161),
@@ -598,13 +676,23 @@ pub const COUNTS: Counts = Counts {
         ("eui64: write_str(a str, Vec<u8>)", 161),
         ("host-name: STANDARD", 1188),
         (
+            "host-name: a run of the input in its words, held by no altered ask",
+            817,
+        ),
+        (
+            "host-name: a run of the input in its words, the crate's own",
+            86,
+        ),
+        (
             "host-name: from_str(a range of a str in its own characters)",
             863,
         ),
         ("host-name: from_str(a range of a str)", 866),
         ("host-name: from_str(str)", 866),
-        ("host-name: held by an altered read", 15633),
-        ("host-name: held by no altered read", 3639),
+        ("host-name: held by an altered read", 19233),
+        ("host-name: held by an altered write", 9272),
+        ("host-name: held by no altered read", 39),
+        ("host-name: held by no altered write", 40),
         (
             "host-name: is_valid(a range of a str in its own characters)",
             1746,
@@ -623,6 +711,7 @@ pub const COUNTS: Counts = Counts {
         ("host-name: is_writable_str(a str)", 1752),
         ("host-name: make", 1223),
         ("host-name: nothing to alter", 567),
+        ("host-name: nothing to alter of a write", 208),
         ("host-name: read again", 4),
         ("host-name: read back", 288),
         (
@@ -726,16 +815,29 @@ pub const COUNTS: Counts = Counts {
         ("host-name: write_str(a str, Vec<u8>)", 1752),
         ("host-port: STANDARD", 339),
         (
+            "host-port: a run of the input in its words, the crate's own",
+            387,
+        ),
+        (
             "host-port: from_str(a range of a str in its own characters)",
             233,
         ),
         ("host-port: from_str(a range of a str)", 234),
         ("host-port: from_str(str)", 234),
-        ("host-port: held by an altered read", 5031),
-        ("host-port: held by no altered read", 1128),
+        ("host-port: held by an altered read", 6159),
+        ("host-port: held by an altered write", 3048),
+        ("host-port: held by no altered write", 264),
         (
-            "host-port: held by no format: an option no integer of the library holds: below 0, or past its width",
-            4,
+            "host-port: held by no format: an option below 0, which no u16 holds, so that no program can give it",
+            2,
+        ),
+        (
+            "host-port: held by no format: max_port outside the u16 it is, so that no program can give it",
+            1,
+        ),
+        (
+            "host-port: held by no format: min_port outside the u16 it is, so that no program can give it",
+            1,
         ),
         (
             "host-port: is_valid(a range of a str in its own characters)",
@@ -757,6 +859,7 @@ pub const COUNTS: Counts = Counts {
         ("host-port: is_writable_str(a str)", 648),
         ("host-port: make", 643),
         ("host-port: nothing to alter", 324),
+        ("host-port: nothing to alter of a write", 520),
         ("host-port: read again", 51),
         ("host-port: read back", 179),
         (
@@ -873,8 +976,8 @@ pub const COUNTS: Counts = Counts {
         ),
         ("host: from_str(a range of a str)", 190),
         ("host: from_str(str)", 190),
-        ("host: held by an altered read", 2835),
-        ("host: held by no altered read", 900),
+        ("host: held by an altered read", 3735),
+        ("host: held by an altered write", 1680),
         (
             "host: is_valid(a range of a str in its own characters)",
             376,
@@ -893,6 +996,7 @@ pub const COUNTS: Counts = Counts {
         ("host: is_writable_str(a str)", 380),
         ("host: make", 277),
         ("host: nothing to alter", 477),
+        ("host: nothing to alter of a write", 208),
         ("host: read back", 72),
         ("host: read(a range of a str in its own characters)", 376),
         ("host: read(a range of a str)", 380),
@@ -981,8 +1085,13 @@ pub const COUNTS: Counts = Counts {
         ("host: write_str(a str, Vec<u8> with room)", 380),
         ("host: write_str(a str, Vec<u8>)", 380),
         ("ipv4: STANDARD", 314),
-        ("ipv4: held by an altered read", 5748),
-        ("ipv4: held by no altered read", 546),
+        (
+            "ipv4: a run of the input in its words, the crate's own",
+            480,
+        ),
+        ("ipv4: held by an altered read", 6294),
+        ("ipv4: held by an altered write", 4072),
+        ("ipv4: held by no altered write", 80),
         (
             "ipv4: is_valid(a range of a str in its own characters)",
             611,
@@ -1003,6 +1112,7 @@ pub const COUNTS: Counts = Counts {
         ("ipv4: is_writable_str(a str)", 615),
         ("ipv4: make", 540),
         ("ipv4: nothing to alter", 92),
+        ("ipv4: nothing to alter of a write", 472),
         ("ipv4: read again", 53),
         ("ipv4: read back", 82),
         ("ipv4: read(a range of a str in its own characters)", 611),
@@ -1097,8 +1207,10 @@ pub const COUNTS: Counts = Counts {
         ("ipv4: write_str(a str, Vec<u8> with room)", 615),
         ("ipv4: write_str(a str, Vec<u8>)", 615),
         ("ipv6: STANDARD", 434),
-        ("ipv6: held by an altered read", 4800),
-        ("ipv6: held by no altered read", 546),
+        ("ipv6: held by an altered read", 5298),
+        ("ipv6: held by an altered write", 3408),
+        ("ipv6: held by no altered read", 48),
+        ("ipv6: held by no altered write", 80),
         (
             "ipv6: is_valid(a range of a str in its own characters)",
             665,
@@ -1119,6 +1231,7 @@ pub const COUNTS: Counts = Counts {
         ("ipv6: is_writable_str(a str)", 665),
         ("ipv6: make", 615),
         ("ipv6: nothing to alter", 252),
+        ("ipv6: nothing to alter of a write", 416),
         ("ipv6: read again", 34),
         ("ipv6: read back", 142),
         ("ipv6: read(a range of a str in its own characters)", 665),
@@ -1213,10 +1326,10 @@ pub const COUNTS: Counts = Counts {
         ("ipv6: write_str(a str, Vec<u8> with room)", 665),
         ("ipv6: write_str(a str, Vec<u8>)", 665),
         ("iri-reference: STANDARD", 861),
-        ("iri-reference: held by an altered read", 7680),
-        ("iri-reference: held by no altered read", 2622),
+        ("iri-reference: held by an altered read", 10302),
+        ("iri-reference: held by an altered write", 5120),
         (
-            "iri-reference: held by no format: an option no integer of the library holds: below 0, or past its width",
+            "iri-reference: held by no format: an option below 0, which no u64 holds, so that no program can give it",
             2,
         ),
         (
@@ -1240,6 +1353,7 @@ pub const COUNTS: Counts = Counts {
         ("iri-reference: is_writable_str(a str)", 1275),
         ("iri-reference: make", 944),
         ("iri-reference: nothing to alter", 752),
+        ("iri-reference: nothing to alter of a write", 220),
         ("iri-reference: read again", 7),
         (
             "iri-reference: read(a range of a str in its own characters)",
@@ -1334,15 +1448,19 @@ pub const COUNTS: Counts = Counts {
         ("iri-reference: write_str(a str, Vec<u8>)", 1275),
         ("mailbox: STANDARD", 271),
         (
+            "mailbox: a run of the input in its words, the crate's own",
+            20,
+        ),
+        (
             "mailbox: from_str(a range of a str in its own characters)",
             206,
         ),
         ("mailbox: from_str(a range of a str)", 207),
         ("mailbox: from_str(str)", 207),
-        ("mailbox: held by an altered read", 6384),
-        ("mailbox: held by no altered read", 2208),
+        ("mailbox: held by an altered read", 8592),
+        ("mailbox: held by an altered write", 3952),
         (
-            "mailbox: held by no format: an option no integer of the library holds: below 0, or past its width",
+            "mailbox: held by no format: an option below 0, which no u64 holds, so that no program can give it",
             2,
         ),
         (
@@ -1365,6 +1483,7 @@ pub const COUNTS: Counts = Counts {
         ("mailbox: is_writable_str(a str)", 815),
         ("mailbox: make", 948),
         ("mailbox: nothing to alter", 345),
+        ("mailbox: nothing to alter of a write", 136),
         ("mailbox: read(a range of a str in its own characters)", 810),
         ("mailbox: read(a range of a str)", 815),
         (
@@ -1466,14 +1585,18 @@ pub const COUNTS: Counts = Counts {
         ("punycode: encode_punycode(Vec<u8> with room)", 141),
         ("punycode: encode_punycode(Vec<u8>)", 141),
         ("punycode: held by an altered read", 288),
+        ("punycode: held by an altered write", 12),
         ("punycode: held by no altered read", 30),
         ("punycode: make", 203),
         ("punycode: nothing to alter", 54),
+        ("punycode: nothing to alter of a write", 20),
         ("punycode: read back", 96),
-        ("uri-reference: held by an altered read", 4680),
-        ("uri-reference: held by no altered read", 426),
+        ("uri-reference: held by an altered read", 5070),
+        ("uri-reference: held by an altered write", 3120),
+        ("uri-reference: held by no altered read", 36),
+        ("uri-reference: held by no altered write", 24),
         (
-            "uri-reference: held by no format: an option no integer of the library holds: below 0, or past its width",
+            "uri-reference: held by no format: an option below 0, which no u64 holds, so that no program can give it",
             2,
         ),
         (
@@ -1497,6 +1620,7 @@ pub const COUNTS: Counts = Counts {
         ("uri-reference: is_writable_str(a str)", 772),
         ("uri-reference: make", 946),
         ("uri-reference: nothing to alter", 398),
+        ("uri-reference: nothing to alter of a write", 416),
         ("uri-reference: read again", 66),
         (
             "uri-reference: read(a range of a str in its own characters)",
@@ -1593,13 +1717,28 @@ pub const COUNTS: Counts = Counts {
         ("uri-template-expansion: expand(String)", 661),
         ("uri-template-expansion: expand(Vec<u8> with room)", 661),
         ("uri-template-expansion: expand(Vec<u8>)", 661),
+        ("uri-template-expansion: held by an altered write", 80),
         ("uri-template-expansion: make", 661),
         ("uri-template: STANDARD", 803),
-        ("uri-template: held by an altered read", 7308),
-        ("uri-template: held by no altered read", 24),
         (
-            "uri-template: held by no format: an option no integer of the library holds: below 0, or past its width",
-            4,
+            "uri-template: a run of the input in its words, the crate's own",
+            320,
+        ),
+        ("uri-template: held by an altered read", 7308),
+        ("uri-template: held by an altered write", 4872),
+        ("uri-template: held by no altered read", 24),
+        ("uri-template: held by no altered write", 16),
+        (
+            "uri-template: held by no format: an option below 0, which no u64 holds, so that no program can give it",
+            2,
+        ),
+        (
+            "uri-template: held by no format: an option below 0, which no u8 holds, so that no program can give it",
+            1,
+        ),
+        (
+            "uri-template: held by no format: max_level outside the u8 it is, so that no program can give it",
+            1,
         ),
         (
             "uri-template: held by no value: a template's value is its text, which no case states",
@@ -1622,6 +1761,7 @@ pub const COUNTS: Counts = Counts {
         ("uri-template: is_writable_str(a str)", 1732),
         ("uri-template: make", 971),
         ("uri-template: nothing to alter", 332),
+        ("uri-template: nothing to alter of a write", 352),
         ("uri-template: read again", 32),
         (
             "uri-template: read(a range of a str in its own characters)",

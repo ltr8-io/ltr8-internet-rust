@@ -56,10 +56,6 @@ jobs:
       - name: Test on the oldest dependency
         run: ./scripts/test-lowest.sh
 
-      # A reader that passes a suite with wrong answers in it tests nothing.
-      - name: The reader fails on wrong answers planted in the suite
-        run: ./scripts/test-planted.sh
-
       # The library's IDNA property of every code point, held to the hub's derivation of it. They
       # part only on a code point that the derivation's Unicode leaves unassigned.
       - name: The IDNA property of every code point

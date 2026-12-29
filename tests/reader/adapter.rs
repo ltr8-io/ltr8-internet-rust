@@ -56,8 +56,12 @@ pub struct Said {
     pub count: Option<u64>,
     /// The bound, as the hub would state it: a number, or a text.
     pub bound: Option<Json>,
-    /// Each other figure the refusal carries, by its field's name.
+    /// Each figure the refusal takes from the value, by its field's name, which the adapter's
+    /// `value_figures` computes from the case.
     pub figures: BTreeMap<String, Json>,
+    /// Each figure above spelt as the error's fields hold it, as a bound in another unit: held
+    /// through the figure it spells, and exempt where the words hold it whole.
+    pub spellings: BTreeMap<String, Json>,
 }
 
 impl Said {
@@ -70,6 +74,7 @@ impl Said {
             count: None,
             bound: None,
             figures: BTreeMap::new(),
+            spellings: BTreeMap::new(),
         }
     }
 
@@ -90,6 +95,11 @@ impl Said {
 
     pub fn figure(mut self, name: &str, figure: Json) -> Said {
         self.figures.insert(name.to_string(), figure);
+        self
+    }
+
+    pub fn spelling(mut self, name: &str, figure: Json) -> Said {
+        self.spellings.insert(name.to_string(), figure);
         self
     }
 }
@@ -156,9 +166,25 @@ impl Port {
     }
 
     /// The figures a refusal's judgement compares.
-    pub fn figures(&self) -> (Kind, &str, Option<usize>, Option<u64>, Option<&Json>) {
+    pub fn figures(
+        &self,
+    ) -> (
+        Kind,
+        &str,
+        Option<usize>,
+        Option<u64>,
+        Option<&Json>,
+        &BTreeMap<String, Json>,
+    ) {
         let s = &self.said;
-        (s.kind, s.name.as_str(), s.index, s.count, s.bound.as_ref())
+        (
+            s.kind,
+            s.name.as_str(),
+            s.index,
+            s.count,
+            s.bound.as_ref(),
+            &s.figures,
+        )
     }
 }
 
@@ -351,7 +377,61 @@ pub struct ReadEntry<F, V> {
     /// Whether it reads by the standard's reading alone, as a value's `FromStr`: it is asked of the
     /// format of no option alone.
     pub standard_only: bool,
+    /// What a read by a value function hands the function, which the adapter states of each.
+    pub handed: Option<Handed>,
     pub call: ReadCall<F, V>,
+}
+
+/// What a read by a value function hands the function besides the value's parts. Every such read
+/// states it; one that states nothing is a fault the run names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handed {
+    /// The value's parts alone.
+    ValueAlone,
+    /// The value's parts and the text the read was given, by identity: the same slice, of the
+    /// same place and length, and no copy. A Rust read is given a slice, so the range asked is
+    /// the slice, and is held with it.
+    Text,
+}
+
+/// The key of a value function's call that holds what it was handed of the text.
+pub const HANDED_TEXT: &str = "handed the text";
+
+/// What the reader says of a text a value function was handed: the text given, or another.
+pub const THE_TEXT_GIVEN: &str = "the text given";
+
+/// The parts a value function was handed with the text it was handed, as an adapter of a read
+/// that states `Handed::Text` gives them to the reader's function.
+pub fn handing(parts: Json, text: &[u8]) -> Json {
+    let mut call = serde_json::Map::new();
+    call.insert("parts".into(), parts);
+    call.insert(
+        HANDED_TEXT.into(),
+        serde_json::json!([text.as_ptr() as usize as u64, text.len() as u64]),
+    );
+    Json::Object(call)
+}
+
+/// Each call of a value function with what it was handed of the text told against the text the
+/// read was given: the text given, or another.
+fn told(calls: Vec<Json>, given: &[u8]) -> Vec<Json> {
+    calls
+        .into_iter()
+        .map(|mut call| {
+            if let Some(handed) = call.get_mut(HANDED_TEXT) {
+                let at = [given.as_ptr() as usize as u64, given.len() as u64];
+                let same = handed.as_array().is_some_and(|h| {
+                    h.len() == 2 && h[0].as_u64() == Some(at[0]) && h[1].as_u64() == Some(at[1])
+                });
+                *handed = Json::from(if same {
+                    THE_TEXT_GIVEN
+                } else {
+                    "another text than the one given"
+                });
+            }
+            call
+        })
+        .collect()
 }
 
 impl<F: 'static, V: 'static> ReadEntry<F, V> {
@@ -369,8 +449,15 @@ impl<F: 'static, V: 'static> ReadEntry<F, V> {
             gives_value: false,
             gives,
             standard_only: false,
+            handed: None,
             call,
         }
+    }
+
+    /// What its value function is handed besides the value's parts.
+    pub fn handing(mut self, handed: Handed) -> Self {
+        self.handed = Some(handed);
+        self
     }
 
     /// A read that returns its refusal as an error, of a text.
@@ -555,6 +642,7 @@ impl<F: 'static, V: 'static> ReadEntry<F, V> {
     /// states them, and answers what it answered.
     pub fn by_value_str<E: PortError>(
         name: &'static str,
+        handed: Handed,
         call: fn(&F, &str, &mut dyn FnMut(Json) -> u64) -> Result<u64, E>,
     ) -> Self {
         Self::new(
@@ -562,15 +650,17 @@ impl<F: 'static, V: 'static> ReadEntry<F, V> {
             Takes::Str,
             Gives::ByValue,
             Box::new(move |f, given| match given {
-                Given::Str(t) => (by_value(|k| call(f, t, k)), None),
+                Given::Str(t) => (by_value(|k| call(f, t, k), t.as_bytes()), None),
                 Given::Octets(_) => (Answer::Absent, None),
             }),
         )
+        .handing(handed)
     }
 
     /// The same, of octets.
     pub fn by_value_octets<E: PortError>(
         name: &'static str,
+        handed: Handed,
         call: fn(&F, &[u8], &mut dyn FnMut(Json) -> u64) -> Result<u64, E>,
     ) -> Self {
         Self::new(
@@ -578,10 +668,11 @@ impl<F: 'static, V: 'static> ReadEntry<F, V> {
             Takes::Octets,
             Gives::ByValue,
             Box::new(move |f, given| match given {
-                Given::Octets(t) => (by_value(|k| call(f, t, k)), None),
+                Given::Octets(t) => (by_value(|k| call(f, t, k), t), None),
                 Given::Str(_) => (Answer::Absent, None),
             }),
         )
+        .handing(handed)
     }
 
     /// A read of the text as given that answers nothing where it refuses, of a text.
@@ -619,6 +710,7 @@ impl<F: 'static, V: 'static> ReadEntry<F, V> {
     /// A read by a value function that answers nothing where it refuses, of a text.
     pub fn quiet_by_value_str(
         name: &'static str,
+        handed: Handed,
         call: fn(&F, &str, &mut dyn FnMut(Json) -> u64) -> Option<u64>,
     ) -> Self {
         Self::new(
@@ -626,15 +718,17 @@ impl<F: 'static, V: 'static> ReadEntry<F, V> {
             Takes::Str,
             Gives::QuietByValue,
             Box::new(move |f, given| match given {
-                Given::Str(t) => (quiet_by_value(|k| call(f, t, k)), None),
+                Given::Str(t) => (quiet_by_value(|k| call(f, t, k), t.as_bytes()), None),
                 Given::Octets(_) => (Answer::Absent, None),
             }),
         )
+        .handing(handed)
     }
 
     /// The same, of octets.
     pub fn quiet_by_value_octets(
         name: &'static str,
+        handed: Handed,
         call: fn(&F, &[u8], &mut dyn FnMut(Json) -> u64) -> Option<u64>,
     ) -> Self {
         Self::new(
@@ -642,10 +736,11 @@ impl<F: 'static, V: 'static> ReadEntry<F, V> {
             Takes::Octets,
             Gives::QuietByValue,
             Box::new(move |f, given| match given {
-                Given::Octets(t) => (quiet_by_value(|k| call(f, t, k)), None),
+                Given::Octets(t) => (quiet_by_value(|k| call(f, t, k), t), None),
                 Given::Str(_) => (Answer::Absent, None),
             }),
         )
+        .handing(handed)
     }
 
     /// Read by the standard's reading alone, whatever the format: asked of the format of no
@@ -687,6 +782,7 @@ pub const TOKEN: u64 = 0x005E_ED0F_FACE;
 
 fn by_value<E: PortError>(
     call: impl FnOnce(&mut dyn FnMut(Json) -> u64) -> Result<u64, E>,
+    given: &[u8],
 ) -> Answer {
     let mut calls = Vec::new();
     let mut function = |parts: Json| {
@@ -696,18 +792,24 @@ fn by_value<E: PortError>(
     let answer = call(&mut function).map_err(|e| Port::of(&e));
     Answer::Called {
         answer: Some(answer),
-        calls,
+        calls: told(calls, given),
     }
 }
 
-fn quiet_by_value(call: impl FnOnce(&mut dyn FnMut(Json) -> u64) -> Option<u64>) -> Answer {
+fn quiet_by_value(
+    call: impl FnOnce(&mut dyn FnMut(Json) -> u64) -> Option<u64>,
+    given: &[u8],
+) -> Answer {
     let mut calls = Vec::new();
     let mut function = |parts: Json| {
         calls.push(parts);
         TOKEN + calls.len() as u64 - 1
     };
     let answer = call(&mut function).map(Ok);
-    Answer::Called { answer, calls }
+    Answer::Called {
+        answer,
+        calls: told(calls, given),
+    }
 }
 
 fn borrowed(read: Option<&[u8]>, given: &[u8]) -> Answer {
@@ -745,6 +847,13 @@ pub struct WriteEntry<F, V> {
     /// Whether it writes by the standard's spelling alone, as a value's `Display`: it is asked of
     /// the format of no option alone.
     pub standard_only: bool,
+    /// Whether it is the value's own writer, which no option and no default bounds, as `shown`
+    /// is: it is asked of no case of a `value`, whose write is a format's, and each such case is
+    /// counted under `NOT HELD`. It is asked of the read back of every text written.
+    pub of_value_alone: bool,
+    /// Of a write by parts that declines a value, the port's own test that holds the values
+    /// declined, which the reader finds under `tests/`; a decline with none is a fault.
+    pub declines_held_by: Option<&'static str>,
 }
 
 impl<F: 'static, V: 'static> WriteEntry<F, V> {
@@ -760,6 +869,8 @@ impl<F: 'static, V: 'static> WriteEntry<F, V> {
             check: None,
             made: None,
             standard_only: false,
+            of_value_alone: false,
+            declines_held_by: None,
         }
     }
 
@@ -780,6 +891,8 @@ impl<F: 'static, V: 'static> WriteEntry<F, V> {
             check: None,
             made: None,
             standard_only: true,
+            of_value_alone: true,
+            declines_held_by: None,
         }
     }
 
@@ -799,7 +912,15 @@ impl<F: 'static, V: 'static> WriteEntry<F, V> {
             check: None,
             made: Some(Box::new(move |value| parts(value).is_some())),
             standard_only: false,
+            of_value_alone: false,
+            declines_held_by: None,
         }
+    }
+
+    /// The port's own test that holds the values this write by parts declines.
+    pub fn declines_held_by(mut self, test: &'static str) -> Self {
+        self.declines_held_by = Some(test);
+        self
     }
 
     /// The check of a write of the host's value.
@@ -833,6 +954,8 @@ pub struct WriteText<F> {
     /// Whether the write and the check are asked of a slice of a larger text.
     pub ranged: bool,
     pub check_ranged: bool,
+    /// What the index of its refusal counts in the text written.
+    pub unit: Unit,
 }
 
 impl<F: 'static> WriteText<F> {
@@ -846,7 +969,14 @@ impl<F: 'static> WriteText<F> {
             check: None,
             ranged: true,
             check_ranged: true,
+            unit: Unit::Octets,
         }
+    }
+
+    /// Its refusal's index counted in `unit`.
+    pub fn counting(mut self, unit: Unit) -> Self {
+        self.unit = unit;
+        self
     }
 
     pub fn checked(mut self, name: &'static str, check: fn(&F, &str) -> bool) -> Self {
@@ -862,8 +992,79 @@ pub enum Made<F> {
     /// The options refused: the refusal's type and what it says.
     Refused(MadeRefusal),
     /// Options the host's types cannot state, as a negative figure where the option is unsigned:
-    /// no program can give them, and that is the port's refusal. The adapter says why.
-    Unstated(&'static str),
+    /// no program can give them, and that is the port's refusal. The adapter says why, by a cause
+    /// the reader holds against the case's own options.
+    Unstated(Unstated),
+}
+
+/// Why a case's options cannot be stated in the host's types, each held against the options.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unstated {
+    /// An option below zero, which the unsigned type named holds not.
+    BelowZero { ty: &'static str },
+    /// The option named is a number outside the range of the integer type named.
+    Outside {
+        option: &'static str,
+        ty: &'static str,
+        min: i64,
+        max: u64,
+    },
+    /// The option named holds what the type its format takes cannot, and why: the reader holds
+    /// that the case sets it, and lists the why under `NOT HELD`.
+    OfType {
+        option: &'static str,
+        why: &'static str,
+    },
+}
+
+impl Unstated {
+    /// The words the run counts it by.
+    pub fn words(&self) -> String {
+        match self {
+            Unstated::BelowZero { ty } => {
+                format!("an option below 0, which no {ty} holds, so that no program can give it")
+            }
+            Unstated::Outside { option, ty, .. } => {
+                format!("{option} outside the {ty} it is, so that no program can give it")
+            }
+            Unstated::OfType { option, why } => format!("{option}: {why}"),
+        }
+    }
+
+    /// Whether the options hold what it says.
+    pub fn holds(&self, options: Option<&Options>) -> bool {
+        fn numbers(value: &serde_json::Value, out: &mut Vec<serde_json::Number>) {
+            match value {
+                serde_json::Value::Number(n) => out.push(n.clone()),
+                serde_json::Value::Array(items) => items.iter().for_each(|v| numbers(v, out)),
+                serde_json::Value::Object(map) => map.values().for_each(|v| numbers(v, out)),
+                _ => {}
+            }
+        }
+        let numbers_of = |value: Option<&serde_json::Value>| {
+            let mut found = Vec::new();
+            value.into_iter().for_each(|v| numbers(v, &mut found));
+            found
+        };
+        match self {
+            Unstated::BelowZero { .. } => options
+                .into_iter()
+                .flat_map(|o| o.values())
+                .flat_map(|v| numbers_of(Some(v)))
+                .any(|n| n.as_i64().is_some_and(|n| n < 0) || n.as_f64().is_some_and(|n| n < 0.0)),
+            Unstated::Outside {
+                option, min, max, ..
+            } => numbers_of(options.and_then(|o| o.get(*option)))
+                .iter()
+                .any(|n| {
+                    let below = n.as_i64().is_some_and(|n| n < *min);
+                    let above = n.as_u64().is_some_and(|n| n > *max);
+                    let whole = n.as_i64().is_some() || n.as_u64().is_some();
+                    below || above || !whole
+                }),
+            Unstated::OfType { option, .. } => options.is_some_and(|o| o.contains_key(*option)),
+        }
+    }
 }
 
 /// The refusal of a format's options, as data.
@@ -892,6 +1093,10 @@ pub struct Refusal {
     pub type_name: &'static str,
     pub variant: &'static str,
     pub names: &'static [&'static str],
+    /// Whether the variant stands for its one name, which its `Debug` spells not, as a variant of
+    /// the port's own for a constraint in force by a rule: the reader holds the map one to one,
+    /// and finds the variant in the source.
+    pub stands: bool,
 }
 
 /// What the hub's README lists of one format, as the adapter states it; the reader holds it to the
@@ -977,6 +1182,10 @@ pub enum Section {
 #[derive(Clone, Debug, Default)]
 pub struct Counts {
     pub run: u64,
+    /// What the adapter leaves out, by cause, summed over the formats: the first block a reviewer
+    /// reads. `LTR8_WRITE_COUNTS` writes no larger figure here unless `LTR8_COUNTS_MAY_GROW` is
+    /// set.
+    pub left_out: &'static [(&'static str, u64)],
     pub skipped: &'static [(&'static str, u64)],
     pub asked: &'static [(&'static str, u64)],
 }
@@ -1025,8 +1234,15 @@ pub struct Adapter {
     /// Each type of the crate whose `Debug` is written by hand, with why its text holds every
     /// field; the run lists it under `NOT HELD`.
     pub debug_by_hand: Vec<(&'static str, &'static str)>,
+    /// Each type of the crate a `macro_rules!` of its own declares, with the macro's name: the
+    /// reader finds the derive of `Debug` in the macro's rules and the type in an invocation.
+    pub debug_in_macro: Vec<(&'static str, &'static str)>,
     /// The port's own tests that hold what a note of the run leaves, by the note's words.
     pub port_tests: Vec<(&'static str, &'static str)>,
+    /// Of each type of the crate a read answers, each of its public functions and constants:
+    /// asked, as the value's fields ask it, or unasked, with why. The reader holds the list to the
+    /// type's source both ways, and the run lists each unasked under `NOT HELD`.
+    pub value_members: Vec<(&'static str, &'static [(&'static str, Member)])>,
 }
 
 impl Adapter {
@@ -1040,6 +1256,15 @@ impl Adapter {
     pub fn declares(&self, capability: &str) -> bool {
         self.declared.iter().any(|(n, _)| *n == capability)
     }
+}
+
+/// A public function or constant of a type a read answers, as the adapter states it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Member {
+    /// Asked by the adapter's fields of the value, so that each case's value holds its answer.
+    Asked,
+    /// Not asked, with why.
+    Unasked(&'static str),
 }
 
 /// The refusal of a function that refuses nothing, which no value is.
@@ -1092,72 +1317,108 @@ pub fn text_shape(value: &Json) -> bool {
 /// Calls of the library erased, named for the function they call.
 ///
 /// `asks!(read_str, fields => |f, t| f.read(t))` gives a `ReadEntry` named `read`; the name the
-/// reader records is the identifier of the method or function the call makes, and no other. What
-/// follows the call, as `.map(str::as_bytes)`, is kept.
+/// reader records is the identifier of the method or function the call makes, and no other. In
+/// every kind a call may be `r.m(..)`, `Ty::m(..)` or a bare function `m(..)`. What follows the
+/// call, as `.map(str::as_bytes)`, is kept. `answers |f, v| ..` is a write of a call that answers
+/// its text, as `Result<String, E>`, which the reader puts into each sink itself.
 #[macro_export]
 macro_rules! asks {
-    (write |$f:ident, $v:ident, $s:ident| $r:ident . $m:ident ( $($a:tt)* ) $($rest:tt)*) => {
-        $crate::reader::adapter::WriteEntry::value(stringify!($m), |$f, $v, into| match into {
-            $crate::reader::adapter::Target::Text($s) => $r.$m($($a)*) $($rest)*,
-            $crate::reader::adapter::Target::Octets($s) => $r.$m($($a)*) $($rest)*,
-        })
-    };
-    (parts $parts:expr => |$f:ident, $v:ident, $s:ident| $r:ident . $m:ident ( $($a:tt)* )
-        $($rest:tt)*) => {
-        $crate::reader::adapter::WriteEntry::parts(stringify!($m), $parts, |$f, $v, into| {
+    (@name $r:ident . $m:ident ( $($a:tt)* ) $($rest:tt)*) => { stringify!($m) };
+    (@name $p:ident :: $m:ident ( $($a:tt)* ) $($rest:tt)*) => { stringify!($m) };
+    (@name $m:ident ( $($a:tt)* ) $($rest:tt)*) => { stringify!($m) };
+    (write |$f:ident, $v:ident, $s:ident| $($call:tt)+) => {
+        $crate::reader::adapter::WriteEntry::value($crate::asks!(@name $($call)+), |$f, $v, into| {
+            let _ = $f;
             match into {
-                $crate::reader::adapter::Target::Text($s) => $r.$m($($a)*) $($rest)*,
-                $crate::reader::adapter::Target::Octets($s) => $r.$m($($a)*) $($rest)*,
+                $crate::reader::adapter::Target::Text($s) => $($call)+,
+                $crate::reader::adapter::Target::Octets($s) => $($call)+,
             }
         })
     };
-    (text |$f:ident, $v:ident, $s:ident| $r:ident . $m:ident ( $($a:tt)* ) $($rest:tt)*) => {
-        $crate::reader::adapter::WriteText::new(stringify!($m), |$f, $v, into| match into {
-            $crate::reader::adapter::Target::Text($s) => $r.$m($($a)*) $($rest)*,
-            $crate::reader::adapter::Target::Octets($s) => $r.$m($($a)*) $($rest)*,
+    (answers |$f:ident, $v:ident| $($call:tt)+) => {
+        $crate::reader::adapter::WriteEntry::value($crate::asks!(@name $($call)+), |$f, $v, into| {
+            let _ = $f;
+            match $($call)+ {
+                Ok(text) => {
+                    match into {
+                        $crate::reader::adapter::Target::Text(s) => s.push_str(&text),
+                        $crate::reader::adapter::Target::Octets(s) => {
+                            s.extend_from_slice(text.as_bytes())
+                        }
+                    }
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            }
         })
     };
-    (check $w:expr, value => |$f:ident, $v:ident| $r:ident . $m:ident ( $($a:tt)* )
-        $($rest:tt)*) => {
-        $w.checked_value(stringify!($m), |$f, $v| $r.$m($($a)*) $($rest)*)
-    };
-    (check $w:expr, parts $parts:expr => |$f:ident, $v:ident| $r:ident . $m:ident ( $($a:tt)* )
-        $($rest:tt)*) => {
-        $w.checked_parts(stringify!($m), $parts, |$f, $v| $r.$m($($a)*) $($rest)*)
-    };
-    (check $w:expr, text => |$f:ident, $v:ident| $r:ident . $m:ident ( $($a:tt)* )
-        $($rest:tt)*) => {
-        $w.checked(stringify!($m), |$f, $v| $r.$m($($a)*) $($rest)*)
-    };
-    (shown => |$v:ident| $r:ident . $m:ident ( $($a:tt)* ) $($rest:tt)*) => {
-        $crate::reader::adapter::WriteEntry::shown(stringify!($m), |$v| $r.$m($($a)*) $($rest)*)
-    };
-    ($ctor:ident, $fields:expr => |$f:ident, $t:ident| $r:ident . $m:ident ( $($a:tt)* )
-        $($rest:tt)*) => {
-        $crate::reader::adapter::ReadEntry::$ctor(
-            stringify!($m), $fields, |$f, $t| $r.$m($($a)*) $($rest)*)
-    };
-    ($ctor:ident, $fields:expr => |$f:ident, $t:ident| $p:ident :: $m:ident ( $($a:tt)* )
-        $($rest:tt)*) => {
-        $crate::reader::adapter::ReadEntry::$ctor(
-            stringify!($m), $fields, |$f, $t| {
+    (parts $parts:expr => |$f:ident, $v:ident, $s:ident| $($call:tt)+) => {
+        $crate::reader::adapter::WriteEntry::parts(
+            $crate::asks!(@name $($call)+),
+            $parts,
+            |$f, $v, into| {
                 let _ = $f;
-                $p::$m($($a)*) $($rest)*
-            })
+                match into {
+                    $crate::reader::adapter::Target::Text($s) => $($call)+,
+                    $crate::reader::adapter::Target::Octets($s) => $($call)+,
+                }
+            },
+        )
     };
-    ($ctor:ident, $fields:expr => |$f:ident, $t:ident| $m:ident ( $($a:tt)* ) $($rest:tt)*) => {
+    (text |$f:ident, $v:ident, $s:ident| $($call:tt)+) => {
+        $crate::reader::adapter::WriteText::new($crate::asks!(@name $($call)+), |$f, $v, into| {
+            let _ = $f;
+            match into {
+                $crate::reader::adapter::Target::Text($s) => $($call)+,
+                $crate::reader::adapter::Target::Octets($s) => $($call)+,
+            }
+        })
+    };
+    (check $w:expr, value => |$f:ident, $v:ident| $($call:tt)+) => {
+        $w.checked_value($crate::asks!(@name $($call)+), |$f, $v| {
+            let _ = $f;
+            $($call)+
+        })
+    };
+    (check $w:expr, parts $parts:expr => |$f:ident, $v:ident| $($call:tt)+) => {
+        $w.checked_parts($crate::asks!(@name $($call)+), $parts, |$f, $v| {
+            let _ = $f;
+            $($call)+
+        })
+    };
+    (check $w:expr, text => |$f:ident, $v:ident| $($call:tt)+) => {
+        $w.checked($crate::asks!(@name $($call)+), |$f, $v| {
+            let _ = $f;
+            $($call)+
+        })
+    };
+    (shown => |$v:ident| $($call:tt)+) => {
+        $crate::reader::adapter::WriteEntry::shown($crate::asks!(@name $($call)+), |$v| $($call)+)
+    };
+    ($ctor:ident, $fields:expr => |$f:ident, $t:ident| $($call:tt)+) => {
         $crate::reader::adapter::ReadEntry::$ctor(
-            stringify!($m), $fields, |$f, $t| {
+            $crate::asks!(@name $($call)+),
+            $fields,
+            |$f, $t| {
                 let _ = $f;
-                $m($($a)*) $($rest)*
-            })
+                $($call)+
+            },
+        )
     };
-    ($ctor:ident => |$f:ident, $t:ident| $r:ident . $m:ident ( $($a:tt)* ) $($rest:tt)*) => {
-        $crate::reader::adapter::ReadEntry::$ctor(stringify!($m), |$f, $t| $r.$m($($a)*) $($rest)*)
+    ($ctor:ident => |$f:ident, $t:ident| $($call:tt)+) => {
+        $crate::reader::adapter::ReadEntry::$ctor($crate::asks!(@name $($call)+), |$f, $t| {
+            let _ = $f;
+            $($call)+
+        })
     };
-    ($ctor:ident => |$f:ident, $t:ident, $k:ident| $r:ident . $m:ident ( $($a:tt)* )
-        $($rest:tt)*) => {
+    ($ctor:ident ($handed:expr) => |$f:ident, $t:ident, $k:ident| $($call:tt)+) => {
         $crate::reader::adapter::ReadEntry::$ctor(
-            stringify!($m), |$f, $t, $k| $r.$m($($a)*) $($rest)*)
+            $crate::asks!(@name $($call)+),
+            $handed,
+            |$f, $t, $k| {
+                let _ = $f;
+                $($call)+
+            },
+        )
     };
 }
