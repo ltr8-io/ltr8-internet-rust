@@ -1220,3 +1220,127 @@ fn a_write_of_any_value_the_caller_makes_is_answered() {
         }
     }
 }
+
+/// The reads of the hub's cases added at version 3 of `address-options.json` and
+/// `cidr-options.json` that this port's types hold: a network of one address, one written as a
+/// dotted quad, and one of a prefix length past the last group's boundary. Each written value is
+/// the read's text as the format writes it.
+#[test]
+fn a_network_of_an_option_is_read_to_its_last_bit() {
+    let address = |within: bool, network: &str| {
+        let networks = [v6(network)];
+        let builder = Ipv6AddressFormat::builder();
+        if within {
+            builder.within(&networks)
+        } else {
+            builder.excluding(&networks)
+        }
+        .build()
+        .unwrap()
+    };
+    for (id, within, network, text, answer) in [
+        (
+            "address-options.ipv6.57",
+            true,
+            "2001:db8:1:2:3:4:5:6/128",
+            "2001:db8:1:2:3:4:5:6",
+            None,
+        ),
+        (
+            "address-options.ipv6.58",
+            true,
+            "2001:db8:1:2:3:4:5:6/128",
+            "2001:db8:1:2:3:4:5:7",
+            Some(AddressConstraint::Within),
+        ),
+        (
+            "address-options.ipv6.59",
+            false,
+            "2001:db8:1:2:3:4:5:6/128",
+            "2001:db8:1:2:3:4:5:6",
+            Some(AddressConstraint::Excluding),
+        ),
+        (
+            "address-options.ipv6.60",
+            false,
+            "2001:db8:1:2:3:4:5:6/128",
+            "2001:db8:1:2:3:4:5:7",
+            None,
+        ),
+        (
+            "address-options.ipv6.61",
+            true,
+            "64:ff9b::1.2.3.0/120",
+            "64:ff9b::1.2.3.4",
+            None,
+        ),
+        (
+            "address-options.ipv6.62",
+            true,
+            "64:ff9b::1.2.3.0/120",
+            "64:ff9b::1.2.4.4",
+            Some(AddressConstraint::Within),
+        ),
+    ] {
+        let format = address(within, network);
+        let read = format.read(text);
+        match answer {
+            None => {
+                let mut written = String::new();
+                format.write(&mut written, read.unwrap()).unwrap();
+                assert_eq!(written, text.replace("1.2.3.4", "102:304"), "{id}");
+            }
+            Some(constraint) => assert!(
+                matches!(read, Err(AddressParserError::Constraint { constraint: c, .. }) if c == constraint),
+                "{id}"
+            ),
+        }
+    }
+    let network = |within: bool| {
+        let networks = [v6("2001:db8:1:2:3:4:5:8000/113")];
+        let builder = Ipv6NetworkFormat::builder();
+        if within {
+            builder.within(&networks)
+        } else {
+            builder.excluding(&networks)
+        }
+        .build()
+        .unwrap()
+    };
+    for (id, within, text, refused) in [
+        (
+            "cidr-options.v6.41",
+            true,
+            "2001:db8:1:2:3:4:5:8000/120",
+            None,
+        ),
+        (
+            "cidr-options.v6.42",
+            true,
+            "2001:db8:1:2:3:4:5:4/126",
+            Some("Constraint { constraint: Within }"),
+        ),
+        (
+            "cidr-options.v6.43",
+            false,
+            "2001:db8:1:2:3:4:5:8000/120",
+            Some("Constraint { constraint: Excluding }"),
+        ),
+        (
+            "cidr-options.v6.44",
+            false,
+            "2001:db8:1:2:3:4:5:4/126",
+            None,
+        ),
+    ] {
+        let read = network(within).read(text);
+        match refused {
+            None => {
+                let mut written = String::new();
+                network(within).write(&mut written, read.unwrap()).unwrap();
+                assert_eq!(written, text, "{id}");
+            }
+            Some(error) => assert_eq!(format!("{:?}", read.unwrap_err()), error, "{id}"),
+        }
+    }
+}
