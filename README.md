@@ -286,8 +286,14 @@ A Rust `str` holds no lone surrogate, so the 121 cases of `lone_surrogates` are 
 `NOT_UNICODE` among them, and so are the 25 of `other_family_network`, whose `within` or
 `excluding` names a network of the other family, which an option of an `Ipv4Network` or an
 `Ipv6Network` does not hold. 20 cases state an option that no Rust type holds (a figure below 0,
-or above the `u8` or `u16` it is) and run as refusals of the options. The cases of `octets` run,
-since a read takes bytes.
+or above the `u8` or `u16` it is): no program can give such a format, so the run asks nothing of
+them and counts them as held by no format. The cases of `octets` run, since a read takes bytes.
+
+The value of a mailbox, a reference and a template is its text: the run reads each case's text by
+the format of no option and writes the value under the case's options, which must append the text
+or refuse it as the read does. 1,518 of those texts are refused by the format of no option, and
+give no value to write. A network's text is the write that the value cases of `cidr4` and `cidr6`
+state, and each is asked.
 
 The suite is read at version 3 of the case format by the reader the Rust ports share,
 `tests/reader/`, at the hub's commit that `scripts/fetch-references.sh` pins. It asks each case of

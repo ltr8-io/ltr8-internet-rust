@@ -146,7 +146,7 @@ pub fn adapter() -> Adapter {
             (
                 "What a refusal holds",
                 Section::Asked(&[
-                    ("uri-reference: held by an altered read", 5070),
+                    ("uri-reference: held by an altered read", 8886),
                     ("iri-reference: held by an altered read", 10302),
                 ]),
             ),
@@ -822,8 +822,26 @@ fn made<F>(built: Result<F, BuildError>) -> Made<F> {
 /// The accessors and the builder of a format, which make and rebuilt ask, and no entry point.
 const MADE_BY: &str = "made by the builder, and read back by rebuilt from its accessors";
 
+/// The format of no option, which `f.standard` states and the run asks.
+const ASKED_AS_STANDARD: &str = "the format of no option, which the run asks of each case of none \
+                                 as the standard";
+
+/// The accessors and the builder of a format, and the format of no option, which the run asks as
+/// the standard.
 fn made_members(names: &[&'static str]) -> Vec<(&'static str, &'static str)> {
-    names.iter().map(|m| (*m, MADE_BY)).collect()
+    names
+        .iter()
+        .map(|m| {
+            (
+                *m,
+                if *m == "STANDARD" {
+                    ASKED_AS_STANDARD
+                } else {
+                    MADE_BY
+                },
+            )
+        })
+        .collect()
 }
 
 fn hex(octets: &[u8]) -> String {
@@ -1101,7 +1119,15 @@ macro_rules! cidr {
             f.receiver = Some(std::any::type_name::<$network>());
             f.reads
                 .push(asks!(read_str, fields => |f, t| $network::from_str(t)).standard_only());
-            f.writes.push(asks!(shown => |v| v.to_string()));
+            // The network's text is the write the hub's value cases state: these formats take no
+            // option, and write every value, its host bits as given, and refuse none. It is the
+            // value's `Display`, which the reader asks of the format of no option alone, as it
+            // asks `shown`, but of the cases of a value too.
+            let mut shown: WriteEntry<(), $network> = asks!(answers |f, v| $network::to_string(v)
+                .parse::<String>()
+                .map_err(|e| -> NetworkParserError { match e {} }));
+            shown.standard_only = true;
+            f.writes.push(shown);
             f.refusals = refusals(
                 "NetworkParserError",
                 &[(Kind::Syntax, "Syntax"), (Kind::Unwritable, "Unwritable")],
@@ -1815,7 +1841,11 @@ fn mailbox() -> Box<dyn Asks> {
         "mailbox",
         l,
         make,
-        |_| Err("a mailbox's value is its text, which no case states"),
+        |v| {
+            MailboxFormat::STANDARD
+                .read(text_of(v)?)
+                .map_err(|_| NO_OPTION_REFUSES)
+        },
         mailbox_json,
     );
     f.options_refusal = "BuildError";
@@ -2029,17 +2059,26 @@ fn reference(name: &'static str, grammar: IriGrammar) -> Box<dyn Asks> {
     } else {
         |o| make_with(o, IriGrammar::Iri)
     };
-    let mut f = Format::new(
-        name,
-        l,
-        make,
-        |_| Err("a reference's value is its text, which no case states"),
-        iri_json,
-    );
+    let value: fn(&Json) -> Result<Iri, &'static str> = if grammar == IriGrammar::Uri {
+        |v| {
+            IriFormat::new(IriGrammar::Uri)
+                .read(text_of(v)?)
+                .map_err(|_| NO_OPTION_REFUSES)
+        }
+    } else {
+        |v| {
+            IriFormat::STANDARD
+                .read(text_of(v)?)
+                .map_err(|_| NO_OPTION_REFUSES)
+        }
+    };
+    let mut f = Format::new(name, l, make, value, iri_json);
     f.options_refusal = "BuildError";
-    if grammar == IriGrammar::Iri {
-        f.standard = Some(("STANDARD", IriFormat::STANDARD));
-    }
+    f.standard = Some(if grammar == IriGrammar::Iri {
+        ("STANDARD", IriFormat::STANDARD)
+    } else {
+        ("new", IriFormat::new(IriGrammar::Uri))
+    });
     f.rebuilt = Some(|f| {
         let mut b = IriFormat::builder()
             .grammar(f.grammar())
@@ -2073,7 +2112,6 @@ fn reference(name: &'static str, grammar: IriGrammar) -> Box<dyn Asks> {
     f.unasked = made_members(&[
         "builder",
         "STANDARD",
-        "new",
         "grammar",
         "min_length",
         "max_length",
@@ -2081,6 +2119,11 @@ fn reference(name: &'static str, grammar: IriGrammar) -> Box<dyn Asks> {
         "schemes",
         "allow_fragment",
     ]);
+    f.unasked.push((
+        "new",
+        "the format of no option of a grammar, which the run asks of each case of none of \
+         uri-reference as its standard, as STANDARD is iri-reference's",
+    ));
     f.reaches = vec![
         "IriFormatBuilder",
         "Iri",
@@ -2111,6 +2154,12 @@ fn template_json(v: &UriTemplate) -> Json {
     let variables: Vec<&str> = v.variables().collect();
     json!({"level": v.level(), "variables": variables})
 }
+
+/// Why a case's text gives no value, where the value of a text is the read of the format of no
+/// option. A wider format would read more, but the reader then asks `to_string`, which no option
+/// bounds, of a case of no option that the format refuses, and it cannot refuse.
+const NO_OPTION_REFUSES: &str = "a text that the format of no option refuses, whose value is the \
+                                 read of that format";
 
 /// The format that reads any template a case gives, for the parts of a value function.
 fn widest_template() -> UriTemplateFormat {
@@ -2159,7 +2208,11 @@ fn template() -> Box<dyn Asks> {
         "uri-template",
         l,
         make,
-        |_| Err("a template's value is its text, which no case states"),
+        |v| {
+            UriTemplateFormat::STANDARD
+                .read(text_of(v)?)
+                .map_err(|_| NO_OPTION_REFUSES)
+        },
         template_json,
     );
     f.options_refusal = "BuildError";
