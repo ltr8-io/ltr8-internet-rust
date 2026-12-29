@@ -281,7 +281,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## What the suite runs
 
-9,102 cases in 41 files: 8,956 run and pass, and 146 are skipped for a capability the port lacks.
+9,102 cases in 41 files: 8,956 run, of which 7,812 pass and 1,144 are asked nothing by a stated
+cause, and 146 are skipped for a capability the port lacks.
 A Rust `str` holds no lone surrogate, so the 121 cases of `lone_surrogates` are skipped, the 5 of
 `NOT_UNICODE` among them, and so are the 25 of `other_family_network`, whose `within` or
 `excluding` names a network of the other family, which an option of an `Ipv4Network` or an
@@ -290,9 +291,11 @@ or above the `u8` or `u16` it is): no program can give such a format, so the run
 them and counts them as held by no format. The cases of `octets` run, since a read takes bytes.
 
 The value of a mailbox, a reference and a template is its text: the run reads each case's text by
-the format of no option and writes the value under the case's options, which must append the text
-or refuse it as the read does. 1,518 of those texts are refused by the format of no option, and
-give no value to write. A network's text is the write that the value cases of `cidr4` and `cidr6`
+the widest format of its type, whose every option admits what it can, and writes the value under
+the case's options, which must append the text or refuse it as the read does. 1,124 of those
+texts are refused by the widest format, and so by every format of the type, and give no value to
+write. The value's own writer, `to_string`, is held to no option, and is asked of no text that the
+case's format refuses. A network's text is the write that the value cases of `cidr4` and `cidr6`
 state, and each is asked.
 
 The suite is read at version 3 of the case format by the reader the Rust ports share,
