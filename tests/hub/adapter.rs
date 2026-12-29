@@ -8,6 +8,7 @@
 #![allow(clippy::redundant_closure)]
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
 
@@ -762,7 +763,10 @@ fn made_members(names: &[&'static str]) -> Vec<(&'static str, &'static str)> {
 }
 
 fn hex(octets: &[u8]) -> String {
-    octets.iter().map(|o| format!("{o:02x}")).collect()
+    octets.iter().fold(String::new(), |mut out, o| {
+        let _ = write!(out, "{o:02x}");
+        out
+    })
 }
 
 fn unhex(text: &str) -> Result<Vec<u8>, &'static str> {
@@ -1206,9 +1210,12 @@ macro_rules! eui_format {
             fn value(v: &Json) -> Result<Vec<u8>, &'static str> {
                 unhex(text_of(v)?)
             }
+            // The reader's `fn(&V)`, of a value that is `Vec<u8>`.
+            #[allow(clippy::ptr_arg)]
             fn fields(v: &Vec<u8>) -> Json {
                 json!(hex(v))
             }
+            #[allow(clippy::ptr_arg)]
             fn number(v: &Vec<u8>) -> Option<u64> {
                 Some(v.iter().fold(0u64, |n, &o| (n << 8) | u64::from(o)))
             }
@@ -1612,8 +1619,8 @@ fn host_port() -> Box<dyn Asks> {
     let write: WriteEntry<HostPortFormat, HostPort> = asks!(write | f, v, s | f.write(s, v));
     f.writes
         .push(asks!(check write, value => |f, v| f.is_writable(v)));
-    let parts: fn(&HostPort) -> Option<(Owned, Option<u16>)> =
-        |v| Some((Owned::of(v.host())?, v.port()));
+    type Parts = (Owned, Option<u16>);
+    let parts: fn(&HostPort) -> Option<Parts> = |v| Some((Owned::of(v.host())?, v.port()));
     let write: WriteEntry<HostPortFormat, HostPort> =
         asks!(parts parts => |f, p, s| f.write_parts(s, p.0.parts(), p.1));
     f.writes
