@@ -238,6 +238,13 @@ the one family from a network of the other, which this port's types do not hold.
 option that no Rust type holds (a length below 0, above 255 or above 65,535) and run as refusals of
 the options. The 1,541 cases of `octets` run, since a read takes bytes.
 
+The suite's reader reads version 2 of the case format, at the hub's commit that
+`scripts/fetch-references.sh` pins. The hub's `main` is at version 3, which states a write under a
+format's options and the count of a length refusal. Until the reader reads it, the rules of the
+writes are held by tests of this port's own: `a_write_judges_the_options_in_the_order_of_the_read`
+asks each case of `writing-options.json` of an address or a network that two options refuse, or
+whose host bits are refused under an option.
+
 ## How much it costs
 
 Measured with `examples/search.rs`, in release mode, on an Apple M-series laptop, over

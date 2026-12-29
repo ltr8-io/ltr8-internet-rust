@@ -579,3 +579,644 @@ fn a_format_is_shared_between_threads_and_does_not_change() {
     }
     assert_eq!(*held, copy);
 }
+
+/// A write judges its value under the options in the read's order: an address `within` and then
+/// `excluding`, and a network its host bits, `min_prefix`, `max_prefix`, `within` and then
+/// `excluding`. Each is a case of the hub's `writing-options.json` whose value two options or more
+/// refuse, or whose value has host bits under an option, and each writes nothing and answers as
+/// the read of the value's text.
+#[test]
+fn a_write_judges_the_options_in_the_order_of_the_read() {
+    fn networks<N>(texts: &[&str], parse: fn(&str) -> N) -> Vec<N> {
+        texts.iter().map(|text| parse(text)).collect()
+    }
+    type Address<'a, B> = (&'a str, &'a [&'a str], &'a [&'a str], B, AddressConstraint);
+    let ipv4: &[Address<u32>] = &[
+        (
+            "writing-options.ipv4.50",
+            &["10.0.0.0/8"],
+            &["10.255.0.0/16"],
+            0x0aff0000,
+            AddressConstraint::Excluding,
+        ),
+        (
+            "writing-options.ipv4.51",
+            &["10.0.0.0/8"],
+            &["10.255.0.0/16"],
+            0x0affffff,
+            AddressConstraint::Excluding,
+        ),
+        (
+            "writing-options.ipv4.52",
+            &["10.0.0.0/8"],
+            &["10.255.0.0/16"],
+            0x0b000000,
+            AddressConstraint::Within,
+        ),
+        (
+            "writing-options.ipv4.53",
+            &["10.0.0.0/8"],
+            &["0.0.0.0/0"],
+            0x0a000001,
+            AddressConstraint::Excluding,
+        ),
+        (
+            "writing-options.ipv4.54",
+            &["10.0.0.0/8"],
+            &["0.0.0.0/0"],
+            0x0b000000,
+            AddressConstraint::Within,
+        ),
+        (
+            "writing-options.ipv4.71",
+            &["10.0.0.0/8"],
+            &[],
+            0x0b000000,
+            AddressConstraint::Within,
+        ),
+    ];
+    for &(id, within, excluding, bits, constraint) in ipv4 {
+        let mut builder = Ipv4AddressFormat::builder().within(&networks(within, v4));
+        if !excluding.is_empty() {
+            builder = builder.excluding(&networks(excluding, v4));
+        }
+        let format = builder.build().unwrap();
+        let address = Ipv4Addr::from(bits);
+        let mut sink = String::from("kept");
+        let wrote = format.write(&mut sink, address).unwrap_err();
+        assert!(
+            matches!(wrote, AddressParserError::Constraint { constraint: c, .. } if c == constraint),
+            "{id}: {wrote:?}"
+        );
+        assert_eq!(format.write_parts(&mut sink, bits), Err(wrote), "{id}");
+        assert_eq!(
+            format.write_str(&mut sink, &address.to_string()),
+            Err(wrote),
+            "{id}"
+        );
+        assert_eq!(format.read(&address.to_string()), Err(wrote), "{id}");
+        assert!(
+            !format.is_writable(address) && !format.is_writable_parts(bits),
+            "{id}"
+        );
+        assert_eq!(sink, "kept", "{id}");
+    }
+    let ipv6: &[Address<u128>] = &[
+        (
+            "writing-options.ipv6.37",
+            &["2001:db8::/32"],
+            &["2001:db8:1::/48"],
+            0x20010db8000100000000000000000000,
+            AddressConstraint::Excluding,
+        ),
+        (
+            "writing-options.ipv6.38",
+            &["2001:db8::/32"],
+            &["2001:db8:1::/48"],
+            0x20010db80001ffffffffffffffffffff,
+            AddressConstraint::Excluding,
+        ),
+        (
+            "writing-options.ipv6.40",
+            &["2001:db8::/32"],
+            &["2001:db8:1::/48"],
+            0x20010db9000000000000000000000000,
+            AddressConstraint::Within,
+        ),
+        (
+            "writing-options.ipv6.41",
+            &["2001:db8::/32"],
+            &["::/0"],
+            0x20010db8000000000000000000000001,
+            AddressConstraint::Excluding,
+        ),
+        (
+            "writing-options.ipv6.42",
+            &["2001:db8::/32"],
+            &["::/0"],
+            0x00000000000000000000000000000001,
+            AddressConstraint::Within,
+        ),
+        (
+            "writing-options.ipv6.56",
+            &["2001:db8::/32"],
+            &[],
+            0x00000000000000000000000000000001,
+            AddressConstraint::Within,
+        ),
+    ];
+    for &(id, within, excluding, bits, constraint) in ipv6 {
+        let mut builder = Ipv6AddressFormat::builder().within(&networks(within, v6));
+        if !excluding.is_empty() {
+            builder = builder.excluding(&networks(excluding, v6));
+        }
+        let format = builder.build().unwrap();
+        let address = Ipv6Addr::from(bits);
+        let mut sink = b"kept".to_vec();
+        let wrote = format.write(&mut sink, address).unwrap_err();
+        assert!(
+            matches!(wrote, AddressParserError::Constraint { constraint: c, .. } if c == constraint),
+            "{id}: {wrote:?}"
+        );
+        assert_eq!(format.write_parts(&mut sink, bits), Err(wrote), "{id}");
+        assert_eq!(format.read(&address.to_string()), Err(wrote), "{id}");
+        assert!(
+            !format.is_writable(address) && !format.is_writable_parts(bits),
+            "{id}"
+        );
+        assert_eq!(sink, b"kept", "{id}");
+    }
+    type Case<'a, B> = (
+        &'a str,
+        Option<u8>,
+        Option<u8>,
+        &'a [&'a str],
+        &'a [&'a str],
+        B,
+        u8,
+        &'a str,
+    );
+    let cidr4: &[Case<u32>] = &[
+        (
+            "writing-options.cidr4-network.30",
+            Some(8),
+            Some(8),
+            &[],
+            &[],
+            0x0a000000,
+            7,
+            "Bound { constraint: MinPrefix, bound: 8 }",
+        ),
+        (
+            "writing-options.cidr4-network.32",
+            Some(8),
+            Some(8),
+            &[],
+            &[],
+            0x0a000000,
+            9,
+            "Bound { constraint: MaxPrefix, bound: 8 }",
+        ),
+        (
+            "writing-options.cidr4-network.82",
+            None,
+            None,
+            &["10.0.0.0/8", "192.0.2.0/24"],
+            &["10.255.0.0/16"],
+            0x0aff0100,
+            24,
+            "Constraint { constraint: Excluding }",
+        ),
+        (
+            "writing-options.cidr4-network.84",
+            None,
+            None,
+            &["10.0.0.0/8", "192.0.2.0/24"],
+            &["10.255.0.0/16"],
+            0x0b000000,
+            8,
+            "Constraint { constraint: Within }",
+        ),
+        (
+            "writing-options.cidr4-network.85",
+            None,
+            None,
+            &["10.0.0.0/8", "192.0.2.0/24"],
+            &["10.255.0.0/16"],
+            0x0a000000,
+            8,
+            "Constraint { constraint: Excluding }",
+        ),
+        (
+            "writing-options.cidr4-network.93",
+            None,
+            None,
+            &["10.0.0.0/8"],
+            &[],
+            0xc0000200,
+            24,
+            "Constraint { constraint: Within }",
+        ),
+        (
+            "writing-options.cidr4-network.94",
+            Some(25),
+            None,
+            &[],
+            &[],
+            0x0a000001,
+            24,
+            "HostBits",
+        ),
+        (
+            "writing-options.cidr4-network.95",
+            Some(25),
+            None,
+            &["192.0.2.0/24"],
+            &[],
+            0x0a000000,
+            24,
+            "Bound { constraint: MinPrefix, bound: 25 }",
+        ),
+        (
+            "writing-options.cidr4-network.96",
+            None,
+            Some(8),
+            &["192.0.2.0/24"],
+            &[],
+            0x0a000000,
+            24,
+            "Bound { constraint: MaxPrefix, bound: 8 }",
+        ),
+        (
+            "writing-options.cidr4-network.97",
+            None,
+            None,
+            &["192.0.2.0/24"],
+            &["10.0.0.0/24"],
+            0x0a000000,
+            24,
+            "Constraint { constraint: Within }",
+        ),
+        (
+            "writing-options.cidr4-network.98",
+            None,
+            Some(8),
+            &[],
+            &["10.0.0.0/24"],
+            0x0a000000,
+            24,
+            "Bound { constraint: MaxPrefix, bound: 8 }",
+        ),
+        (
+            "writing-options.cidr4-network.99",
+            None,
+            None,
+            &[],
+            &["10.0.0.0/8"],
+            0x0a000001,
+            24,
+            "HostBits",
+        ),
+    ];
+    for &(id, min, max, within, excluding, bits, length, error) in cidr4 {
+        let mut builder = Ipv4NetworkFormat::builder();
+        if let Some(min) = min {
+            builder = builder.min_prefix(min);
+        }
+        if let Some(max) = max {
+            builder = builder.max_prefix(max);
+        }
+        if !within.is_empty() {
+            builder = builder.within(&networks(within, v4));
+        }
+        if !excluding.is_empty() {
+            builder = builder.excluding(&networks(excluding, v4));
+        }
+        let format = builder.build().unwrap();
+        let network = Ipv4Network::new(Ipv4Addr::from(bits), length).unwrap();
+        let mut sink = String::from("kept");
+        let wrote = format.write(&mut sink, network).unwrap_err();
+        assert!(format!("{wrote:?}").starts_with(error), "{id}: {wrote:?}");
+        assert_eq!(
+            format.write_parts(&mut sink, bits, length),
+            Err(wrote),
+            "{id}"
+        );
+        assert_eq!(
+            format.write_str(&mut sink, &network.to_string()),
+            Err(wrote),
+            "{id}"
+        );
+        assert_eq!(format.read(&network.to_string()), Err(wrote), "{id}");
+        assert!(
+            !format.is_writable(network) && !format.is_writable_parts(bits, length),
+            "{id}"
+        );
+        assert_eq!(sink, "kept", "{id}");
+    }
+    let cidr6: &[Case<u128>] = &[
+        (
+            "writing-options.cidr6-network.16",
+            Some(32),
+            Some(48),
+            &[],
+            &[],
+            0x20010db8000000000000000000000000,
+            31,
+            "Bound { constraint: MinPrefix, bound: 32 }",
+        ),
+        (
+            "writing-options.cidr6-network.19",
+            Some(32),
+            Some(48),
+            &[],
+            &[],
+            0x20010db8000000000000000000000000,
+            49,
+            "Bound { constraint: MaxPrefix, bound: 48 }",
+        ),
+        (
+            "writing-options.cidr6-network.58",
+            None,
+            None,
+            &["2001:db8::/32"],
+            &["2001:db8:1::/48"],
+            0x20010db8000100000000000000000000,
+            64,
+            "Constraint { constraint: Excluding }",
+        ),
+        (
+            "writing-options.cidr6-network.60",
+            None,
+            None,
+            &["2001:db8::/32"],
+            &["2001:db8:1::/48"],
+            0x20010db9000000000000000000000000,
+            48,
+            "Constraint { constraint: Within }",
+        ),
+        (
+            "writing-options.cidr6-network.68",
+            None,
+            None,
+            &["2001:db8::/32"],
+            &[],
+            0xfe800000000000000000000000000000,
+            10,
+            "Constraint { constraint: Within }",
+        ),
+        (
+            "writing-options.cidr6-network.69",
+            Some(99),
+            None,
+            &[],
+            &[],
+            0x20010db8000000000000000000000001,
+            48,
+            "HostBits",
+        ),
+        (
+            "writing-options.cidr6-network.70",
+            Some(99),
+            None,
+            &["fe80::/10"],
+            &[],
+            0x20010db8000000000000000000000000,
+            48,
+            "Bound { constraint: MinPrefix, bound: 99 }",
+        ),
+        (
+            "writing-options.cidr6-network.71",
+            None,
+            Some(8),
+            &["fe80::/10"],
+            &[],
+            0x20010db8000000000000000000000000,
+            48,
+            "Bound { constraint: MaxPrefix, bound: 8 }",
+        ),
+        (
+            "writing-options.cidr6-network.72",
+            None,
+            None,
+            &["fe80::/10"],
+            &["2001:db8::/48"],
+            0x20010db8000000000000000000000000,
+            48,
+            "Constraint { constraint: Within }",
+        ),
+        (
+            "writing-options.cidr6-network.73",
+            None,
+            Some(8),
+            &[],
+            &["2001:db8::/48"],
+            0x20010db8000000000000000000000000,
+            48,
+            "Bound { constraint: MaxPrefix, bound: 8 }",
+        ),
+        (
+            "writing-options.cidr6-network.74",
+            None,
+            None,
+            &[],
+            &["2001:db8::/32"],
+            0x20010db8000000000000000000000001,
+            48,
+            "HostBits",
+        ),
+    ];
+    for &(id, min, max, within, excluding, bits, length, error) in cidr6 {
+        let mut builder = Ipv6NetworkFormat::builder();
+        if let Some(min) = min {
+            builder = builder.min_prefix(min);
+        }
+        if let Some(max) = max {
+            builder = builder.max_prefix(max);
+        }
+        if !within.is_empty() {
+            builder = builder.within(&networks(within, v6));
+        }
+        if !excluding.is_empty() {
+            builder = builder.excluding(&networks(excluding, v6));
+        }
+        let format = builder.build().unwrap();
+        let network = Ipv6Network::new(Ipv6Addr::from(bits), length).unwrap();
+        let mut sink = b"kept".to_vec();
+        let wrote = format.write(&mut sink, network).unwrap_err();
+        assert!(format!("{wrote:?}").starts_with(error), "{id}: {wrote:?}");
+        assert_eq!(
+            format.write_parts(&mut sink, bits, length),
+            Err(wrote),
+            "{id}"
+        );
+        assert_eq!(format.read(&network.to_string()), Err(wrote), "{id}");
+        assert!(
+            !format.is_writable(network) && !format.is_writable_parts(bits, length),
+            "{id}"
+        );
+        assert_eq!(sink, b"kept", "{id}");
+    }
+}
+
+/// A write of a text given as a slice of a larger one answers as the read of the same slice, its
+/// index counted from the slice's start, and a refused write writes nothing. The larger text holds
+/// a character beyond U+FFFF, so that a slice's start is not a code point's count of the larger.
+#[test]
+fn a_write_of_a_slice_answers_as_the_read_of_the_same_slice() {
+    let larger =
+        "\u{10000}1.2.3.4/8 10.0.0.1 2001:db8::/32 1.2.3.256 ::\u{10000} 00-00-5E-00-53-01/";
+    let within = Ipv4AddressFormat::builder()
+        .within(&[v4("10.0.0.0/8")])
+        .build()
+        .unwrap();
+    let bounded = Ipv6NetworkFormat::builder().min_prefix(16).build().unwrap();
+    let mut asked = [0usize; 2];
+    for start in (0..=larger.len()).filter(|&at| larger.is_char_boundary(at)) {
+        for end in (start..=larger.len()).filter(|&at| larger.is_char_boundary(at)) {
+            let slice = &larger[start..end];
+            let octets = &larger.as_bytes()[start..end];
+            macro_rules! alike {
+                ($($format:expr),+) => {$(
+                    let mut sink = String::from("kept");
+                    let wrote = $format.write_str(&mut sink, slice);
+                    assert_eq!(wrote, $format.read(slice).map(|_| ()), "{slice:?}");
+                    assert_eq!(wrote, $format.read(octets).map(|_| ()), "{slice:?}");
+                    assert_eq!($format.is_writable_str(slice), wrote.is_ok(), "{slice:?}");
+                    if wrote.is_ok() {
+                        assert_eq!(sink, format!("kept{slice}"));
+                        asked[0] += 1;
+                    } else {
+                        assert_eq!(sink, "kept");
+                        asked[1] += 1;
+                    }
+                )+};
+            }
+            alike!(
+                Ipv4AddressFormat::STANDARD,
+                within,
+                Ipv6AddressFormat::STANDARD,
+                Ipv4NetworkFormat::STANDARD,
+                Ipv6NetworkFormat::STANDARD,
+                bounded,
+                EuiFormat::STANDARD
+            );
+        }
+    }
+    // The slices written and refused, which a change to the larger text has to keep.
+    assert_eq!(asked, [33, 15913]);
+}
+
+/// An index is of octets from the start of the text given, past a character beyond U+FFFF and
+/// past octets of no character: the network's slash is looked for at the end of each text, which
+/// is its count of octets and not of code points.
+#[test]
+fn an_index_counts_the_octets_of_a_character_beyond_u_ffff() {
+    let syntax =
+        |reason: &str, index: usize| format!("Err(Syntax {{ reason: {reason}, index: {index} }})");
+    for (text, ipv4, ipv6, network, eui) in [
+        (
+            "1.2.3.\u{10000}".as_bytes(),
+            ("UnexpectedCharacter", 6),
+            ("GroupCount", 1),
+            ("Slash", 10),
+            ("Digit", 1),
+        ),
+        (
+            b"1.2.\xff.4",
+            ("UnexpectedCharacter", 4),
+            ("GroupCount", 1),
+            ("Slash", 7),
+            ("Digit", 1),
+        ),
+        (
+            b"1.2.3.4\xf0\x90\x80",
+            ("UnexpectedCharacter", 7),
+            ("GroupCount", 1),
+            ("Slash", 10),
+            ("Digit", 1),
+        ),
+        (
+            "2001:db8::/\u{10000}".as_bytes(),
+            ("OctetAbove255", 3),
+            ("UnexpectedCharacter", 10),
+            ("PrefixLength", 11),
+            ("Separator", 2),
+        ),
+        (
+            "00-00-5E-00-53-\u{10000}".as_bytes(),
+            ("LeadingZero", 1),
+            ("UnexpectedCharacter", 2),
+            ("Slash", 19),
+            ("Digit", 15),
+        ),
+    ] {
+        let said = |answer: String, (reason, index): (&str, usize)| {
+            assert_eq!(answer, syntax(reason, index), "{text:?}");
+        };
+        said(
+            format!("{:?}", Ipv4AddressFormat::STANDARD.read(text)),
+            ipv4,
+        );
+        said(
+            format!("{:?}", Ipv6AddressFormat::STANDARD.read(text)),
+            ipv6,
+        );
+        said(
+            format!("{:?}", Ipv4NetworkFormat::STANDARD.read(text)),
+            network,
+        );
+        said(
+            format!("{:?}", Ipv6NetworkFormat::STANDARD.read(text)),
+            network,
+        );
+        said(format!("{:?}", EuiFormat::STANDARD.read_u64(text)), eui);
+    }
+}
+
+/// A write is handed values the caller made: the zero and the greatest of each, a prefix length of
+/// every byte, and the formats of no option. Each is answered, none panics, and what is refused
+/// writes nothing.
+#[test]
+fn a_write_of_any_value_the_caller_makes_is_answered() {
+    assert_eq!(Ipv4AddressFormat::default(), Ipv4AddressFormat::STANDARD);
+    assert_eq!(Ipv6AddressFormat::default(), Ipv6AddressFormat::STANDARD);
+    assert_eq!(Ipv4NetworkFormat::default(), Ipv4NetworkFormat::STANDARD);
+    assert_eq!(Ipv6NetworkFormat::default(), Ipv6NetworkFormat::STANDARD);
+    assert_eq!(EuiFormat::default(), EuiFormat::STANDARD);
+    let mut sink = String::new();
+    for bits in [0, 1, u32::MAX] {
+        Ipv4AddressFormat::default()
+            .write_parts(&mut sink, bits)
+            .unwrap();
+        for length in 0..=u8::MAX {
+            let mut written = String::from("kept");
+            let wrote = Ipv4NetworkFormat::default().write_parts(&mut written, bits, length);
+            let zero = length <= 32 && u64::from(bits) & ((1u64 << (32 - length)) - 1) == 0;
+            assert_eq!(wrote.is_ok(), length <= 32 && zero, "{bits} {length}");
+            if let Err(error) = wrote {
+                assert_eq!(written, "kept");
+                if length <= 32 {
+                    assert!(matches!(error, NetworkParserError::HostBits { .. }));
+                } else {
+                    assert_eq!(error, unwritable_network());
+                }
+            }
+        }
+    }
+    for bits in [0, 1, u128::MAX] {
+        Ipv6AddressFormat::default()
+            .write_parts(&mut sink, bits)
+            .unwrap();
+        for length in 0..=u8::MAX {
+            let mut written = b"kept".to_vec();
+            let wrote = Ipv6NetworkFormat::default().write_parts(&mut written, bits, length);
+            let zero = length == 0 && bits == 0
+                || (1..=128).contains(&length) && bits & (u128::MAX >> (length - 1) >> 1) == 0;
+            assert_eq!(wrote.is_ok(), zero, "{bits} {length}");
+            assert_eq!(
+                Ipv6NetworkFormat::default().is_writable_parts(bits, length),
+                zero
+            );
+            if wrote.is_err() {
+                assert_eq!(written, b"kept");
+            }
+        }
+    }
+    assert_eq!(
+        sink,
+        "0.0.0.00.0.0.1255.255.255.255::::1ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
+    );
+    for number in [0, 1, (1 << 48) - 1, 1 << 48, u64::MAX] {
+        let mut written = String::from("kept");
+        let wrote = EuiFormat::default().write_parts(&mut written, number);
+        assert_eq!(wrote.is_ok(), number < 1 << 48);
+        assert_eq!(
+            EuiFormat::default().is_writable_parts(number),
+            wrote.is_ok()
+        );
+        if wrote.is_err() {
+            assert_eq!(written, "kept");
+        }
+    }
+}
