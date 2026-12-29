@@ -1,11 +1,12 @@
-//! Formats and parsers made of the same options, once resolved, are equal, and equal ones answer
+//! Formats made of the same options, once resolved, are equal, and equal ones answer
 //! every text alike. An option given at its default is held as one left out.
 
 use std::collections::HashSet;
 
 use ltr8_internet::{
-    HostNameParser, HostPortParser, Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat,
-    Ipv6AddressFormat, Ipv6Network, Ipv6NetworkFormat, IriParser, MailboxParser, UriTemplateParser,
+    HostNameFormat, HostPortFormat, Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat,
+    Ipv6AddressFormat, Ipv6Network, Ipv6NetworkFormat, IriFormat, IriGrammar, MailboxFormat,
+    UriTemplateFormat,
 };
 
 fn v4(text: &str) -> Ipv4Network {
@@ -23,7 +24,7 @@ fn hash_of<T: std::hash::Hash>(value: &T) -> u64 {
     hasher.finish()
 }
 
-/// Two parsers that are equal hash alike, and answer every text of the list alike.
+/// Two formats that are equal hash alike, and answer every text of the list alike.
 fn same<T: PartialEq + std::hash::Hash + std::fmt::Debug>(
     a: &T,
     b: &T,
@@ -105,7 +106,7 @@ fn address_formats_made_of_the_same_networks_are_equal_however_they_are_written(
         .build()
         .unwrap();
     same(&once, &twice, answer, &texts);
-    // Different options are different parsers.
+    // Different options are different formats.
     assert_ne!(a, once);
     assert_ne!(
         Ipv4AddressFormat::builder()
@@ -187,7 +188,7 @@ fn network_formats_hold_a_default_as_an_option_left_out() {
         .build()
         .unwrap();
     assert_eq!(a6, Ipv6NetworkFormat::STANDARD);
-    // A bound outside the width, and bounds that cross, make no parser.
+    // A bound outside the width, and bounds that cross, make no format.
     assert!(Ipv4NetworkFormat::builder().min_prefix(33).build().is_err());
     assert!(Ipv4NetworkFormat::builder().max_prefix(33).build().is_err());
     assert!(
@@ -214,7 +215,7 @@ fn network_formats_hold_a_default_as_an_option_left_out() {
 }
 
 #[test]
-fn reference_parsers_hold_the_schemes_folded_in_order_and_once() {
+fn reference_formats_hold_the_schemes_folded_in_order_and_once() {
     let texts = [
         "http://a/",
         "HTTPS://a/",
@@ -223,125 +224,139 @@ fn reference_parsers_hold_the_schemes_folded_in_order_and_once() {
         "mailto:a@b",
         "a b",
     ];
-    let answer = |parser: &IriParser, text: &str| format!("{:?}", parser.parse(text));
-    let a = IriParser::uri_builder()
+    let answer = |format: &IriFormat, text: &str| format!("{:?}", format.read(text));
+    let a = IriFormat::builder()
+        .grammar(IriGrammar::Uri)
         .schemes(&["http", "https"])
         .build()
         .unwrap();
-    let b = IriParser::uri_builder()
+    let b = IriFormat::builder()
+        .grammar(IriGrammar::Uri)
         .schemes(&["HTTPS", "Http", "http"])
         .build()
         .unwrap();
     same(&a, &b, answer, &texts);
-    // The grammar is part of what a parser is.
-    let iri = IriParser::iri_builder()
+    // The grammar is part of what a format is.
+    let iri = IriFormat::builder()
         .schemes(&["http", "https"])
         .build()
         .unwrap();
     assert_ne!(a, iri);
     // The defaults: no least length, the greatest of 8,192, relative references, a fragment.
-    let defaults = IriParser::uri_builder()
+    let defaults = IriFormat::builder()
+        .grammar(IriGrammar::Uri)
         .min_length(0)
         .max_length(8192)
         .allow_relative(true)
         .allow_fragment(true)
         .build()
         .unwrap();
-    same(&defaults, &IriParser::URI, answer, &texts);
-    assert_ne!(IriParser::URI, IriParser::IRI);
+    same(&defaults, &IriFormat::new(IriGrammar::Uri), answer, &texts);
+    assert_ne!(IriFormat::new(IriGrammar::Uri), IriFormat::STANDARD);
     assert_ne!(
-        IriParser::uri_builder()
+        IriFormat::builder()
+            .grammar(IriGrammar::Uri)
             .allow_relative(false)
             .build()
             .unwrap(),
-        IriParser::URI
+        IriFormat::new(IriGrammar::Uri)
     );
-    assert!(IriParser::uri_builder().schemes(&[]).build().is_err());
-    let upper = IriParser::uri_builder().max_length(65536).build().unwrap();
-    assert_ne!(upper, IriParser::URI);
+    assert!(
+        IriFormat::builder()
+            .grammar(IriGrammar::Uri)
+            .schemes(&[])
+            .build()
+            .is_err()
+    );
+    let upper = IriFormat::builder()
+        .grammar(IriGrammar::Uri)
+        .max_length(65536)
+        .build()
+        .unwrap();
+    assert_ne!(upper, IriFormat::new(IriGrammar::Uri));
 }
 
 #[test]
-fn parsers_that_hold_no_list_are_equal_when_their_options_are() {
-    let name = |allow| HostNameParser::builder().allow_idn(allow).build().unwrap();
-    assert_eq!(name(true), HostNameParser::ANY);
-    assert_ne!(name(false), HostNameParser::ANY);
-    let port = HostPortParser::builder()
+fn formats_that_hold_no_list_are_equal_when_their_options_are() {
+    let name = |allow| HostNameFormat::builder().allow_idn(allow).build().unwrap();
+    assert_eq!(name(true), HostNameFormat::STANDARD);
+    assert_ne!(name(false), HostNameFormat::STANDARD);
+    let port = HostPortFormat::builder()
         .allow_idn(true)
         .allow_no_port(true)
         .min_port(0)
         .max_port(65535)
         .build()
         .unwrap();
-    assert_eq!(port, HostPortParser::ANY);
+    assert_eq!(port, HostPortFormat::STANDARD);
     assert_ne!(
-        HostPortParser::builder().min_port(1).build().unwrap(),
-        HostPortParser::ANY
+        HostPortFormat::builder().min_port(1).build().unwrap(),
+        HostPortFormat::STANDARD
     );
     assert!(
-        HostPortParser::builder()
+        HostPortFormat::builder()
             .min_port(2)
             .max_port(1)
             .build()
             .is_err()
     );
-    let mailbox = MailboxParser::builder()
+    let mailbox = MailboxFormat::builder()
         .allow_dot_atom_domain(true)
         .min_length(0)
         .max_length(1024)
         .allow_internationalized(false)
         .build()
         .unwrap();
-    let plain = MailboxParser::builder()
+    let plain = MailboxFormat::builder()
         .allow_dot_atom_domain(true)
         .build()
         .unwrap();
     assert_eq!(mailbox, plain);
-    assert_ne!(plain, MailboxParser::ANY);
-    // `false` is a default for a mailbox, and is the parser that no option makes.
+    assert_ne!(plain, MailboxFormat::STANDARD);
+    // `false` is a default for a mailbox, and is the format that no option makes.
     assert_eq!(
-        MailboxParser::builder()
+        MailboxFormat::builder()
             .allow_dot_atom_domain(false)
             .allow_internationalized(false)
             .build()
             .unwrap(),
-        MailboxParser::ANY
+        MailboxFormat::STANDARD
     );
-    let template = UriTemplateParser::builder()
+    let template = UriTemplateFormat::builder()
         .min_length(0)
         .max_length(8192)
         .max_level(4)
         .build()
         .unwrap();
-    assert_eq!(template, UriTemplateParser::ANY);
+    assert_eq!(template, UriTemplateFormat::STANDARD);
     assert_ne!(
-        UriTemplateParser::builder().max_level(3).build().unwrap(),
-        UriTemplateParser::ANY
+        UriTemplateFormat::builder().max_level(3).build().unwrap(),
+        UriTemplateFormat::STANDARD
     );
-    assert!(UriTemplateParser::builder().max_level(0).build().is_err());
-    assert!(UriTemplateParser::builder().max_level(5).build().is_err());
+    assert!(UriTemplateFormat::builder().max_level(0).build().is_err());
+    assert!(UriTemplateFormat::builder().max_level(5).build().is_err());
     // They are values of a set.
-    let set: HashSet<_> = [name(true), HostNameParser::ANY, name(false)].into();
+    let set: HashSet<_> = [name(true), HostNameFormat::STANDARD, name(false)].into();
     assert_eq!(set.len(), 2);
 }
 
-/// A parser made of options is a value that a program holds in a `static`, where it has no list.
+/// A format made of options is a value that a program holds in a `static`, where it has no list.
 #[test]
-fn a_parser_of_no_list_is_made_in_a_static() {
-    static NAMES: HostNameParser = match HostNameParser::builder().allow_idn(false).build() {
+fn a_format_of_no_list_is_made_in_a_static() {
+    static NAMES: HostNameFormat = match HostNameFormat::builder().allow_idn(false).build() {
         Ok(parser) => parser,
         Err(_) => panic!("options that admit something"),
     };
-    static PORTS: HostPortParser = match HostPortParser::builder().min_port(1024).build() {
+    static PORTS: HostPortFormat = match HostPortFormat::builder().min_port(1024).build() {
         Ok(parser) => parser,
         Err(_) => panic!("options that admit something"),
     };
-    static TEMPLATES: UriTemplateParser = match UriTemplateParser::builder().max_level(2).build() {
+    static TEMPLATES: UriTemplateFormat = match UriTemplateFormat::builder().max_level(2).build() {
         Ok(parser) => parser,
         Err(_) => panic!("options that admit something"),
     };
-    static MAILBOXES: MailboxParser =
-        match MailboxParser::builder().allow_dot_atom_domain(true).build() {
+    static MAILBOXES: MailboxFormat =
+        match MailboxFormat::builder().allow_dot_atom_domain(true).build() {
             Ok(parser) => parser,
             Err(_) => panic!("options that admit something"),
         };

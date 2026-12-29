@@ -7,11 +7,14 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::error::Error;
 use core::fmt;
+use core::ops::Range;
 
 use ltr8_unicode_units::{is_longer_than_code_points_bytes, is_shorter_than_code_points_bytes};
 
+use crate::address::judged_str;
 use crate::address::{scan_ipv4, scan_ipv6};
-use crate::error::{BuildError, code_enum, refusal_error};
+use crate::error::{BuildError, at, code_enum, count_of, length_message};
+use crate::sink::Sink;
 use crate::text::{decode, hex_value};
 
 code_enum! {
@@ -68,36 +71,98 @@ code_enum! {
     }
 }
 
-refusal_error! {
-    /// A text refused as a reference, or a text or a reference that a parser's options refuse.
-    ///
-    /// A refusal holds nothing of the text, so it is safe to log. A text past `max_length` or short
-    /// of `min_length` is refused as a constraint, whatever else is wrong with it, and is told from
-    /// a malformed one by the variant. Both variants are `#[non_exhaustive]`:
-    ///
-    /// ```compile_fail,E0639
-    /// use ltr8_internet::{IriParserError, IriReason};
-    /// let _ = IriParserError::Syntax { reason: IriReason::Port, index: 0 };
-    /// ```
-    ///
-    /// ```compile_fail,E0639
-    /// use ltr8_internet::{IriConstraint, IriParserError};
-    /// let _ = IriParserError::Constraint { constraint: IriConstraint::Schemes };
-    /// ```
-    ///
-    /// ```
-    /// use ltr8_internet::{IriParserError, IriReason};
-    /// fn f(error: IriParserError) -> Option<(IriReason, usize)> {
-    ///     match error {
-    ///         IriParserError::Syntax { reason, index, .. } => Some((reason, index)),
-    ///         _ => None,
-    ///     }
-    /// }
-    /// ```
-    IriParserError, IriReason, IriConstraint, usize,
-    "The text is no reference.",
-    "The text is of a length that the options refuse, or a reference that they refuse."
+/// A text refused as a reference, or a text or a reference that a format's options refuse: what
+/// every read and write of an [`IriFormat`] answers when it refuses.
+///
+/// It holds nothing of the text, so it is safe to log: a reason and an index, which length, the
+/// text's count of code points and the bound, or which option and where the scheme ends. A text
+/// past `max_length` or short of `min_length` is refused for its length, whatever else is wrong
+/// with it, and is told from a malformed one by the variant. Every variant is `#[non_exhaustive]`,
+/// and a program cannot make one:
+///
+/// ```compile_fail,E0639
+/// use ltr8_internet::{IriParserError, IriReason};
+/// let _ = IriParserError::Syntax { reason: IriReason::Port, index: 0 };
+/// ```
+///
+/// ```compile_fail,E0639
+/// use ltr8_internet::{IriConstraint, IriParserError};
+/// let _ = IriParserError::Constraint { constraint: IriConstraint::Schemes, scheme_end: None };
+/// ```
+///
+/// ```
+/// use ltr8_internet::{IriParserError, IriReason};
+/// fn f(error: IriParserError) -> Option<(IriReason, usize)> {
+///     match error {
+///         IriParserError::Syntax { reason, index, .. } => Some((reason, index)),
+///         IriParserError::Length { .. } => None,
+///         IriParserError::Constraint { .. } => None,
+///         _ => None,
+///     }
+/// }
+/// ```
+///
+/// ```compile_fail,E0004
+/// use ltr8_internet::{IriParserError, IriReason};
+/// fn f(error: IriParserError) -> Option<(IriReason, usize)> {
+///     match error {
+///         IriParserError::Syntax { reason, index, .. } => Some((reason, index)),
+///         IriParserError::Length { .. } => None,
+///         IriParserError::Constraint { .. } => None,
+///     }
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum IriParserError {
+    /// The text is no reference of the format's grammar.
+    #[non_exhaustive]
+    Syntax {
+        /// What is wrong.
+        reason: IriReason,
+        /// Where, in bytes from the start of the text given, which stands before a character.
+        index: usize,
+    },
+    /// The text is of a length that `min_length` or `max_length` refuses, which is judged first.
+    #[non_exhaustive]
+    Length {
+        /// Which bound: [`IriConstraint::MinLength`] or [`IriConstraint::MaxLength`].
+        constraint: IriConstraint,
+        /// The text's length in code points, each ill-formed subpart of UTF-8 one. It is counted
+        /// only where this error is made: a quiet read and a check count no further than the
+        /// bound.
+        count: u64,
+        /// The bound in force, in code points: the option's figure, and nothing of the text.
+        bound: u64,
+    },
+    /// The reference is one that `allow_relative`, `schemes` or `allow_fragment` refuses.
+    #[non_exhaustive]
+    Constraint {
+        /// Which option: [`IriConstraint::AllowRelative`], [`IriConstraint::Schemes`] or
+        /// [`IriConstraint::AllowFragment`].
+        constraint: IriConstraint,
+        /// Where the scheme ends, at its `:`, in bytes from the start of the text read or
+        /// written; `None` where the reference has no scheme.
+        scheme_end: Option<usize>,
+    },
 }
+
+impl fmt::Display for IriParserError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Syntax { reason, index } => {
+                write!(f, "{reason}")?;
+                at(f, *index)
+            }
+            Self::Length { constraint, .. } => length_message(f, constraint.name()),
+            Self::Constraint { constraint, .. } => {
+                write!(f, "the {} option refuses it", constraint.name())
+            }
+        }
+    }
+}
+
+impl Error for IriParserError {}
 
 /// What a reference's host is, which the text of the host alone tells.
 ///
@@ -360,9 +425,9 @@ fn scan(iri: bool, t: &[u8]) -> Result<Parts, Fault> {
 /// Two references are equal when their texts are.
 ///
 /// ```
-/// use ltr8_internet::{HostKind, Iri};
+/// use ltr8_internet::{HostKind, IriFormat, IriGrammar};
 ///
-/// let iri = Iri::parse_uri("ftp://ftp.is.co.za/rfc/rfc1808.txt")?;
+/// let iri = IriFormat::new(IriGrammar::Uri).read("ftp://ftp.is.co.za/rfc/rfc1808.txt")?;
 /// assert_eq!(iri.scheme(), Some("ftp"));
 /// assert_eq!(iri.host(), Some("ftp.is.co.za"));
 /// assert_eq!(iri.host_kind(), Some(HostKind::RegName));
@@ -377,44 +442,6 @@ pub struct Iri {
 }
 
 impl Iri {
-    /// Reads a URI reference, RFC 3986's `URI-reference`, with no option: a text of at most 8,192
-    /// code points, relative or not.
-    ///
-    /// A text is anything that gives its bytes, a `str` or octets that may be no UTF-8, and an
-    /// index counts bytes. A range of a larger text is read from a slice of it, and an index counts
-    /// from the slice's start.
-    ///
-    /// # Errors
-    ///
-    /// The text is no URI reference, with the [`IriReason`] and its index, or it is longer than
-    /// 8,192 code points.
-    pub fn parse_uri<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, IriParserError> {
-        IriParser::URI.parse(text)
-    }
-
-    /// Reads an IRI reference, RFC 3987 section 2.2's `IRI-reference`, with no option: a text of at
-    /// most 8,192 code points, relative or not.
-    ///
-    /// # Errors
-    ///
-    /// The text is no IRI reference, with the [`IriReason`] and its index, or it is longer than
-    /// 8,192 code points.
-    pub fn parse_iri<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, IriParserError> {
-        IriParser::IRI.parse(text)
-    }
-
-    /// Whether the text is a URI reference that [`parse_uri`](Self::parse_uri) reads.
-    #[must_use]
-    pub fn is_uri<T: AsRef<[u8]> + ?Sized>(text: &T) -> bool {
-        IriParser::URI.is_valid(text)
-    }
-
-    /// Whether the text is an IRI reference that [`parse_iri`](Self::parse_iri) reads.
-    #[must_use]
-    pub fn is_iri<T: AsRef<[u8]> + ?Sized>(text: &T) -> bool {
-        IriParser::IRI.is_valid(text)
-    }
-
     fn part(&self, span: Span) -> &str {
         &self.text[span.0 as usize..span.1 as usize]
     }
@@ -488,23 +515,120 @@ impl AsRef<str> for Iri {
     }
 }
 
-/// The grammar a reference is read by.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Grammar {
-    Uri,
+/// The grammar a reference is read by: RFC 3987's `IRI-reference`, or RFC 3986's
+/// `URI-reference`, which is ASCII throughout.
+///
+/// `#[non_exhaustive]`: a `match` outside the crate has an arm for what a later version adds.
+///
+/// ```
+/// use ltr8_internet::IriGrammar;
+/// fn f(grammar: IriGrammar) -> u8 {
+///     match grammar {
+///         IriGrammar::Iri => 0,
+///         IriGrammar::Uri => 1,
+///         _ => 99,
+///     }
+/// }
+/// ```
+///
+/// ```compile_fail,E0004
+/// use ltr8_internet::IriGrammar;
+/// fn f(grammar: IriGrammar) -> u8 {
+///     match grammar {
+///         IriGrammar::Iri => 0,
+///         IriGrammar::Uri => 1,
+///     }
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum IriGrammar {
+    /// RFC 3987 section 2.2's `IRI-reference`: the default.
+    #[default]
     Iri,
+    /// RFC 3986 Appendix A's `URI-reference`.
+    Uri,
+}
+
+/// Where the parts of a reference stand in the text a read was given, in bytes, as a read hands
+/// them to a value function: a range of the text for each part it has, without its delimiter, so
+/// that `&text[range]` is the part as [`Iri`]'s accessor answers it. It holds nothing of the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct IriParts(Parts);
+
+impl IriParts {
+    fn range(span: Span) -> Range<usize> {
+        span.0 as usize..span.1 as usize
+    }
+
+    /// The scheme's range, without its `:`.
+    #[must_use]
+    pub fn scheme(&self) -> Option<Range<usize>> {
+        self.0.scheme.map(Self::range)
+    }
+
+    /// The userinfo's range, without its `@`.
+    #[must_use]
+    pub fn userinfo(&self) -> Option<Range<usize>> {
+        self.0.userinfo.map(Self::range)
+    }
+
+    /// The host's range, an IP literal's without its brackets, where there is an authority.
+    #[must_use]
+    pub fn host(&self) -> Option<Range<usize>> {
+        self.0.host.map(|(span, _)| Self::range(span))
+    }
+
+    /// What the host is, where there is one.
+    #[must_use]
+    pub fn host_kind(&self) -> Option<HostKind> {
+        self.0.host.map(|(_, kind)| kind)
+    }
+
+    /// The port's range, without its `:`.
+    #[must_use]
+    pub fn port(&self) -> Option<Range<usize>> {
+        self.0.port.map(Self::range)
+    }
+
+    /// The path's range, which is always there, perhaps empty.
+    #[must_use]
+    pub fn path(&self) -> Range<usize> {
+        Self::range(self.0.path)
+    }
+
+    /// The query's range, without its `?`.
+    #[must_use]
+    pub fn query(&self) -> Option<Range<usize>> {
+        self.0.query.map(Self::range)
+    }
+
+    /// The fragment's range, without its `#`.
+    #[must_use]
+    pub fn fragment(&self) -> Option<Range<usize>> {
+        self.0.fragment.map(Self::range)
+    }
 }
 
 /// 8,192 code points, the longest text that a read admits where no option says otherwise.
-const MAX_LENGTH: usize = 8192;
+const MAX_LENGTH: u64 = 8192;
 /// 65,536 code points, the most that `max_length` may be: eight times the default.
-const UPPER_BOUND: usize = 8 * MAX_LENGTH;
+const UPPER_BOUND: u64 = 8 * MAX_LENGTH;
 
-/// A reader of URI references or of IRI references, whose options limit the length of the text and
-/// what is admitted.
+/// Why a text is refused, before the error is made: the error's count is made only for `read`.
+enum Judged {
+    Short,
+    Long,
+    Syntax(Fault),
+    Option(IriConstraint, Option<usize>),
+}
+
+/// Reads and writes a URI reference or an IRI reference, under options that limit the length of
+/// the text and what is admitted: one value for both directions.
 ///
 /// | Option | Admits |
 /// |---|---|
+/// | `grammar` | the references of [`IriGrammar::Iri`], the default, or of [`IriGrammar::Uri`] |
 /// | `min_length` | a text of at least this many code points, 0 or more |
 /// | `max_length` | a text of at most this many code points, 0 to 65,536, and 8,192 where it is not set |
 /// | `allow_relative` | where `false`, a reference with a scheme |
@@ -513,63 +637,82 @@ const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 ///
 /// Each option is unset until it is given. The length is the code points of the text as it is
 /// written, a `%C3%A9` counting six and an `é` one, each ill-formed subpart of UTF-8 counting one
-/// (Unicode section 3.9), and is judged first, before the text is parsed: a text of a length
-/// the options refuse is refused for that, whatever else is wrong with it. The options on the
-/// reference are judged once the text is one, in the order of the table, and the first that is
-/// broken is named. A reference of no scheme is refused by `schemes`.
+/// (Unicode section 3.9), and is judged first, before the text is parsed: a text of a length the
+/// options refuse is refused for that, as [`IriParserError::Length`], whatever else is wrong with
+/// it. The options on the reference are judged once the text is one, in the order of the table,
+/// and the first that is broken is named, as [`IriParserError::Constraint`]. A reference of no
+/// scheme is refused by `schemes`.
 ///
-/// Options make no parser where `schemes` is empty, where `max_length` is above 65,536, or where
+/// Options make no format where `schemes` is empty, where `max_length` is above 65,536, or where
 /// `min_length` is above `max_length`, set or by default.
 ///
-/// Two parsers made of the same options, once resolved, are equal, and equal parsers answer every
-/// text alike: an option given at its default is held as one left out, and the schemes are held
-/// folded to lower case, in order and without repeats.
+/// A reference is its text as written, and two are equal when their texts are: nothing is
+/// resolved, normalised or decoded. A write appends that text, where this format's read reads it,
+/// and refuses it, as the read does, where it does not, as a reference read under another grammar
+/// or wider options may be. Two formats made of the same options, once resolved, are equal, and
+/// equal formats answer every text alike: an option given at its default is held as one left out,
+/// and the schemes are held folded to lower case, in order and without repeats.
 ///
 /// ```
-/// use ltr8_internet::{IriConstraint, IriParser, IriParserError};
+/// use ltr8_internet::{IriConstraint, IriFormat, IriGrammar, IriParserError};
 ///
-/// let web = IriParser::uri_builder().schemes(&["http", "HTTPS"]).max_length(65536).build()?;
+/// let web = IriFormat::builder()
+///     .grammar(IriGrammar::Uri)
+///     .schemes(&["http", "HTTPS"])
+///     .max_length(65536)
+///     .build()?;
 ///
 /// assert!(web.is_valid("https://example.com/"));
 /// assert!(matches!(
-///     web.parse("ftp://example.com/"),
+///     web.read("ftp://example.com/"),
 ///     Err(IriParserError::Constraint { constraint: IriConstraint::Schemes, .. }),
 /// ));
 /// # Ok::<(), ltr8_internet::BuildError>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct IriParser {
-    grammar: Grammar,
-    min_length: Option<usize>,
-    max_length: Option<usize>,
-    allow_relative: Option<bool>,
+pub struct IriFormat {
+    grammar: IriGrammar,
+    min_length: u64,
+    max_length: u64,
+    allow_relative: bool,
     schemes: Option<Box<[Box<str>]>>,
-    allow_fragment: Option<bool>,
+    allow_fragment: bool,
 }
 
-/// The options of an [`IriParser`], set one at a time. A setter that is called twice keeps the
+/// The options of an [`IriFormat`], set one at a time. A setter that is called twice keeps the
 /// second.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use]
-pub struct IriParserBuilder {
-    grammar: Grammar,
-    min_length: Option<usize>,
-    max_length: Option<usize>,
+pub struct IriFormatBuilder {
+    grammar: Option<IriGrammar>,
+    min_length: Option<u64>,
+    max_length: Option<u64>,
     allow_relative: Option<bool>,
     schemes: Option<Vec<String>>,
     allow_fragment: Option<bool>,
 }
 
-impl IriParser {
-    /// The parser of URI references with no option set. It is what [`Iri::parse_uri`] reads with.
-    pub const URI: Self = Self::none(Grammar::Uri);
+impl IriFormat {
+    /// The format with no option set: IRI references of up to 8,192 code points, relative or not.
+    pub const STANDARD: Self = Self::new(IriGrammar::Iri);
 
-    /// The parser of IRI references with no option set. It is what [`Iri::parse_iri`] reads with.
-    pub const IRI: Self = Self::none(Grammar::Iri);
-
-    const fn none(grammar: Grammar) -> Self {
+    /// The format of the grammar with no other option set, which no options refuse.
+    #[must_use]
+    pub const fn new(grammar: IriGrammar) -> Self {
         Self {
             grammar,
+            min_length: 0,
+            max_length: MAX_LENGTH,
+            allow_relative: true,
+            schemes: None,
+            allow_fragment: true,
+        }
+    }
+
+    /// Begins a format whose options are set one at a time.
+    pub const fn builder() -> IriFormatBuilder {
+        IriFormatBuilder {
+            grammar: None,
             min_length: None,
             max_length: None,
             allow_relative: None,
@@ -578,77 +721,94 @@ impl IriParser {
         }
     }
 
-    /// Begins a parser of URI references whose options are set one at a time.
-    pub const fn uri_builder() -> IriParserBuilder {
-        IriParserBuilder::of(Grammar::Uri)
-    }
-
-    /// Begins a parser of IRI references whose options are set one at a time.
-    pub const fn iri_builder() -> IriParserBuilder {
-        IriParserBuilder::of(Grammar::Iri)
-    }
-
-    /// Reads the text to a reference.
-    ///
-    /// # Errors
-    ///
-    /// The text is of a length that the options refuse, or no reference, or one that the options
-    /// refuse.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<Iri, IriParserError> {
-        let t = text.as_ref();
-        let parts = self.read(t)?;
-        // A text that is read is UTF-8: an octet of no character is refused as a character.
-        let text = core::str::from_utf8(t).map_or_else(|_| Box::from(""), Box::from);
-        Ok(Iri { text, parts })
-    }
-
-    /// Whether the text is one that [`parse`](Self::parse) reads.
+    /// The grammar a reference is read by: [`IriGrammar::Iri`] where `grammar` is not set.
     #[must_use]
-    pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
-        self.read(text.as_ref()).is_ok()
+    pub const fn grammar(&self) -> IriGrammar {
+        self.grammar
     }
 
-    fn read(&self, t: &[u8]) -> Result<Parts, IriParserError> {
-        if let Some(constraint) = self.length_violation(t) {
-            let bound = match constraint {
-                IriConstraint::MinLength => self.min_length,
-                _ => Some(self.max_length.unwrap_or(MAX_LENGTH)),
-            };
-            return Err(IriParserError::Constraint { constraint, bound });
+    /// The fewest code points a text may have: 0 where `min_length` is not set.
+    #[must_use]
+    pub const fn min_length(&self) -> u64 {
+        self.min_length
+    }
+
+    /// The most code points a text may have, in force: 8,192 where `max_length` is not set.
+    #[must_use]
+    pub const fn max_length(&self) -> u64 {
+        self.max_length
+    }
+
+    /// Whether a reference may have no scheme: `true` where `allow_relative` is not set.
+    #[must_use]
+    pub const fn allow_relative(&self) -> bool {
+        self.allow_relative
+    }
+
+    /// The schemes admitted, as the format holds them: folded to lower case, in order and without
+    /// repeats. `None` where `schemes` is not set, which admits every scheme.
+    #[must_use]
+    pub fn schemes(&self) -> Option<&[Box<str>]> {
+        self.schemes.as_deref()
+    }
+
+    /// Whether a reference may have a fragment: `true` where `allow_fragment` is not set.
+    #[must_use]
+    pub const fn allow_fragment(&self) -> bool {
+        self.allow_fragment
+    }
+
+    /// Judges the text: its length in code points first, `min_length` first, then the grammar,
+    /// then the options on the reference. A text of `n` octets is of `n / 4` to `n` code points,
+    /// so the length settles most texts and the rest is read no further than the bound.
+    fn judge(&self, t: &[u8]) -> Result<Parts, Judged> {
+        if is_shorter_than_code_points_bytes(t, figure(self.min_length)) {
+            return Err(Judged::Short);
         }
-        let parts = scan(self.grammar == Grammar::Iri, t)
-            .map_err(|(reason, index)| IriParserError::Syntax { reason, index })?;
+        if is_longer_than_code_points_bytes(t, figure(self.max_length)) {
+            return Err(Judged::Long);
+        }
+        let parts = scan(self.grammar == IriGrammar::Iri, t).map_err(Judged::Syntax)?;
         let scheme = parts
             .scheme
             .map(|Span(from, to)| &t[from as usize..to as usize]);
-        match self.judge(scheme, parts.fragment.is_some()) {
-            Some(constraint) => Err(IriParserError::Constraint {
+        match self.held(scheme, parts.fragment.is_some()) {
+            Some(constraint) => Err(Judged::Option(
                 constraint,
-                bound: None,
-            }),
+                parts.scheme.map(|Span(_, to)| to as usize),
+            )),
             None => Ok(parts),
         }
     }
 
-    /// The option that a length breaks, `min_length` first, in code points. A text of `n` octets is
-    /// of `n / 4` to `n` code points, so the length settles most texts and the rest is read no
-    /// further than the limit.
-    fn length_violation(&self, text: &[u8]) -> Option<IriConstraint> {
-        if self
-            .min_length
-            .is_some_and(|least| is_shorter_than_code_points_bytes(text, least))
-        {
-            Some(IriConstraint::MinLength)
-        } else if is_longer_than_code_points_bytes(text, self.max_length.unwrap_or(MAX_LENGTH)) {
-            Some(IriConstraint::MaxLength)
-        } else {
-            None
+    /// The error of a text refused, its count made here and only here.
+    fn error(&self, t: &[u8], judged: Judged) -> IriParserError {
+        match judged {
+            Judged::Short => IriParserError::Length {
+                constraint: IriConstraint::MinLength,
+                count: count_of(t),
+                bound: self.min_length,
+            },
+            Judged::Long => IriParserError::Length {
+                constraint: IriConstraint::MaxLength,
+                count: count_of(t),
+                bound: self.max_length,
+            },
+            Judged::Syntax((reason, index)) => IriParserError::Syntax { reason, index },
+            Judged::Option(constraint, scheme_end) => IriParserError::Constraint {
+                constraint,
+                scheme_end,
+            },
         }
     }
 
+    fn checked(&self, t: &[u8]) -> Result<Parts, IriParserError> {
+        self.judge(t).map_err(|judged| self.error(t, judged))
+    }
+
     /// The first of `allow_relative`, `schemes` and `allow_fragment` that the parts break.
-    fn judge(&self, scheme: Option<&[u8]>, fragment: bool) -> Option<IriConstraint> {
-        if self.allow_relative == Some(false) && scheme.is_none() {
+    fn held(&self, scheme: Option<&[u8]>, fragment: bool) -> Option<IriConstraint> {
+        if !self.allow_relative && scheme.is_none() {
             return Some(IriConstraint::AllowRelative);
         }
         if let Some(schemes) = &self.schemes {
@@ -665,50 +825,170 @@ impl IriParser {
                 return Some(IriConstraint::Schemes);
             }
         }
-        if self.allow_fragment == Some(false) && fragment {
+        if !self.allow_fragment && fragment {
             return Some(IriConstraint::AllowFragment);
         }
         None
     }
 
-    /// The option that a reference breaks, or none. It judges the three options on a reference and
-    /// not the length, which is a text's. A reference that [`parse`](Self::parse) of this parser
-    /// reads breaks none.
+    /// Reads the text to a reference.
+    ///
+    /// A text is anything that gives its bytes, a `str` or octets that may be no UTF-8, and an
+    /// index counts bytes from the start of the text given, a slice of a larger one among them.
+    ///
+    /// # Errors
+    ///
+    /// The text is of a length that the options refuse, or no reference, with the [`IriReason`]
+    /// and its index, or one that the options refuse.
+    pub fn read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<Iri, IriParserError> {
+        let t = text.as_ref();
+        let parts = self.checked(t)?;
+        Ok(Iri {
+            text: Box::from(judged_str(t)),
+            parts,
+        })
+    }
+
+    /// What [`read`](Self::read) answers, or `None` where it refuses. It makes no error, and
+    /// counts no further than a bound.
     #[must_use]
-    pub fn violation(&self, reference: &Iri) -> Option<IriConstraint> {
-        self.judge(
-            reference.scheme().map(str::as_bytes),
-            reference.fragment().is_some(),
-        )
+    pub fn try_read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Option<Iri> {
+        let t = text.as_ref();
+        let parts = self.judge(t).ok()?;
+        Some(Iri {
+            text: Box::from(judged_str(t)),
+            parts,
+        })
+    }
+
+    /// Reads the text and answers it as it was given, borrowed: a text that
+    /// [`read`](Self::read) reads, refused where `read` refuses it, with the same error.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read`](Self::read).
+    pub fn read_str<'t, T: AsRef<[u8]> + ?Sized>(
+        &self,
+        text: &'t T,
+    ) -> Result<&'t str, IriParserError> {
+        let t = text.as_ref();
+        self.checked(t)?;
+        Ok(judged_str(t))
+    }
+
+    /// What [`read_str`](Self::read_str) answers, or `None` where it refuses.
+    #[must_use]
+    pub fn try_read_str<'t, T: AsRef<[u8]> + ?Sized>(&self, text: &'t T) -> Option<&'t str> {
+        let t = text.as_ref();
+        self.judge(t).ok()?;
+        Some(judged_str(t))
+    }
+
+    /// Reads the text and answers what the caller's function makes of the text as given and where
+    /// its parts stand, [`IriParts`]. The function is called once, after the text is judged by
+    /// every option, and never for a text refused.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read`](Self::read).
+    pub fn read_value<'t, V, T: AsRef<[u8]> + ?Sized>(
+        &self,
+        text: &'t T,
+        value: impl FnOnce(&'t str, IriParts) -> V,
+    ) -> Result<V, IriParserError> {
+        let t = text.as_ref();
+        let parts = self.checked(t)?;
+        Ok(value(judged_str(t), IriParts(parts)))
+    }
+
+    /// What [`read_value`](Self::read_value) answers, or `None` where it refuses. It calls the
+    /// function only for a text it reads.
+    pub fn try_read_value<'t, V, T: AsRef<[u8]> + ?Sized>(
+        &self,
+        text: &'t T,
+        value: impl FnOnce(&'t str, IriParts) -> V,
+    ) -> Option<V> {
+        let t = text.as_ref();
+        let parts = self.judge(t).ok()?;
+        Some(value(judged_str(t), IriParts(parts)))
+    }
+
+    /// Whether [`read`](Self::read) reads the text. It makes no error and allocates nothing.
+    #[must_use]
+    pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
+        self.judge(text.as_ref()).is_ok()
+    }
+
+    /// Appends the reference's text, which the format's [`read`](Self::read) gives back as an
+    /// equal reference, where the read reads it.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read`](Self::read) of the reference's text, which a reference read under another
+    /// grammar or wider options may give. Nothing is appended.
+    pub fn write<S: Sink>(&self, sink: &mut S, reference: &Iri) -> Result<(), IriParserError> {
+        self.write_str(sink, &reference.text)
+    }
+
+    /// Appends the text as it is, where [`read_str`](Self::read_str) reads it, so that a text read
+    /// and written goes both ways unchanged under every option. A reference's parts are its text.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read`](Self::read) of the text. Nothing is appended.
+    pub fn write_str<S: Sink>(&self, sink: &mut S, text: &str) -> Result<(), IriParserError> {
+        self.checked(text.as_bytes())?;
+        sink.append(text);
+        Ok(())
+    }
+
+    /// Whether [`write`](Self::write) writes the reference. It spells nothing.
+    #[must_use]
+    pub fn is_writable(&self, reference: &Iri) -> bool {
+        self.is_valid(&*reference.text)
+    }
+
+    /// Whether [`write_str`](Self::write_str) writes the text, which is where
+    /// [`is_valid`](Self::is_valid) is true.
+    #[must_use]
+    pub fn is_writable_str(&self, text: &str) -> bool {
+        self.is_valid(text)
     }
 }
 
-impl IriParserBuilder {
-    const fn of(grammar: Grammar) -> Self {
-        Self {
-            grammar,
-            min_length: None,
-            max_length: None,
-            allow_relative: None,
-            schemes: None,
-            allow_fragment: None,
-        }
+/// A figure of the options as a count of code points to judge by: every figure is at most 65,536.
+fn figure(bound: u64) -> usize {
+    usize::try_from(bound).unwrap_or(usize::MAX)
+}
+
+impl Default for IriFormat {
+    /// [`IriFormat::STANDARD`].
+    fn default() -> Self {
+        Self::STANDARD
+    }
+}
+
+impl IriFormatBuilder {
+    /// Reads references of this grammar: [`IriGrammar::Iri`] until it is given.
+    pub const fn grammar(mut self, grammar: IriGrammar) -> Self {
+        self.grammar = Some(grammar);
+        self
     }
 
     /// Admits a text of at least this many code points.
-    pub const fn min_length(mut self, code_points: usize) -> Self {
+    pub const fn min_length(mut self, code_points: u64) -> Self {
         self.min_length = Some(code_points);
         self
     }
 
     /// Admits a text of at most this many code points, which is 0 to 65,536.
-    pub const fn max_length(mut self, code_points: usize) -> Self {
+    pub const fn max_length(mut self, code_points: u64) -> Self {
         self.max_length = Some(code_points);
         self
     }
 
-    /// Where `false`, admits only a relative reference, which has no scheme. Where `true`, or not
-    /// set, admits a reference with a scheme too.
+    /// Where `false`, admits only a reference with a scheme. Where `true`, or not set, admits a
+    /// relative reference too.
     pub const fn allow_relative(mut self, allow: bool) -> Self {
         self.allow_relative = Some(allow);
         self
@@ -727,18 +1007,19 @@ impl IriParserBuilder {
         self
     }
 
-    /// Makes the parser.
+    /// Makes the format.
     ///
     /// # Errors
     ///
-    /// Options make no parser in the cases that [`IriParser`] lists. The error says which, and
+    /// Options make no format in the cases that [`IriFormat`] lists. The error says which, and
     /// names the first it finds, in this order: `max_length`, `min_length`, `schemes`.
-    pub fn build(self) -> Result<IriParser, BuildError> {
+    pub fn build(self) -> Result<IriFormat, BuildError> {
         let max = self.max_length.unwrap_or(MAX_LENGTH);
         if max > UPPER_BOUND {
             return Err(BuildError("max_length is above 65536, the most there is"));
         }
-        if self.min_length.is_some_and(|least| least > max) {
+        let min = self.min_length.unwrap_or(0);
+        if min > max {
             return Err(BuildError("min_length is above max_length"));
         }
         if self.schemes.as_ref().is_some_and(Vec::is_empty) {
@@ -753,13 +1034,13 @@ impl IriParserBuilder {
             folded.dedup();
             folded.into_boxed_slice()
         });
-        Ok(IriParser {
-            grammar: self.grammar,
-            min_length: self.min_length.filter(|&least| least != 0),
-            max_length: self.max_length.filter(|&most| most != MAX_LENGTH),
-            allow_relative: self.allow_relative.filter(|&allow| !allow),
+        Ok(IriFormat {
+            grammar: self.grammar.unwrap_or_default(),
+            min_length: min,
+            max_length: max,
+            allow_relative: self.allow_relative.unwrap_or(true),
             schemes,
-            allow_fragment: self.allow_fragment.filter(|&allow| !allow),
+            allow_fragment: self.allow_fragment.unwrap_or(true),
         })
     }
 }

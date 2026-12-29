@@ -37,8 +37,8 @@ ltr8-internet = "1.0"
 
 ```rust
 use ltr8_internet::{
-    EuiFormat, HostName, Ipv4Network, Ipv4NetworkFormat, Ipv6AddressFormat, IriParser,
-    UriTemplate, Value,
+    EuiFormat, HostNameFormat, HostPortFormat, Ipv4Network, Ipv4NetworkFormat, Ipv6AddressFormat,
+    IriFormat, UriTemplateFormat, Value,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -57,13 +57,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(EuiFormat::STANDARD.read_u64("00-00-5E-00-53-01")?, 0x5E00_5301);
 
     // A host name is read by IDNA2008, and holds the A-label and the U-label of its text.
-    let name = HostName::parse("B\u{fc}cher.example")?;
+    let name = HostNameFormat::STANDARD.read("B\u{fc}cher.example")?;
     assert_eq!(name.ascii(), "xn--bcher-kva.example");
     assert_eq!(name.unicode(), "b\u{fc}cher.example");
     assert!(name.is_internationalized());
 
-    // A reference is read to its parts, as a URI or as an IRI.
-    let iri = IriParser::iri_builder().build()?.parse("http://[::1]:8080/a%20b?q#f")?;
+    // A host and port is written in its one spelling: the name's U-labels, the port's fewest
+    // digits.
+    let host_port = HostPortFormat::STANDARD.read("XN--BCHER-KVA.example:080")?;
+    let mut text = String::new();
+    HostPortFormat::STANDARD.write(&mut text, &host_port)?;
+    assert_eq!(text, "b\u{fc}cher.example:80");
+
+    // A reference is read to its parts, as an IRI or, by its grammar, as a URI.
+    let iri = IriFormat::STANDARD.read("http://[::1]:8080/a%20b?q#f")?;
     assert_eq!((iri.scheme(), iri.host(), iri.port()), (Some("http"), Some("::1"), Some("8080")));
     assert_eq!((iri.path(), iri.query(), iri.fragment()), ("/a%20b", Some("q"), Some("f")));
 
@@ -84,7 +91,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(!format.is_writable(Ipv4Network::parse("10.1.0.1/16")?));
 
     // A template is read, and expanded over the values a function gives.
-    let template = UriTemplate::parse("/users/{id}{?fields*}")?;
+    let template = UriTemplateFormat::STANDARD.read("/users/{id}{?fields*}")?;
     assert_eq!(template.level(), 4);
     let expanded = template.expand(|name| match name {
         "id" => Some(Value::String("42".into())),
@@ -105,25 +112,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `Ipv4NetworkFormat`, `Ipv6NetworkFormat` and builders | Read and write a network with no host bit set, or its bits and length; options `min_prefix`, `max_prefix`, `within`, `excluding` |
 | `EuiFormat`, `EuiFormatBuilder`, `EuiWidth` | Read and write an EUI-48 or an EUI-64, as octets or, by `read_u64` and `write_parts`, as a `u64`; option `width` |
 | `Sink` | Where a format writes: a `String` or a `Vec<u8>` |
-| `HostName`, `HostNameParser` | A name with its `ascii()` and `unicode()` forms; option `allow_idn` |
-| `Host`, `HostPort`, `HostPortParser` | A name or an address; with a port; options `allow_idn`, `allow_no_port`, `min_port`, `max_port` |
-| `Mailbox`, `MailboxParser` | A local part and a domain; options `allow_dot_atom_domain`, `allow_internationalized`, `min_length`, `max_length` |
-| `Iri`, `IriParser` | A URI or IRI reference; options `min_length`, `max_length`, `allow_relative`, `schemes`, `allow_fragment` |
-| `UriTemplate`, `UriTemplateParser`, `Value`, `Variables` | A template, its variables and `expand`; options `min_length`, `max_length`, `max_level` |
+| `HostName`, `HostNameFormat` and builder | A name with its `ascii()` and `unicode()` forms, written as its U-labels; option `allow_idn` |
+| `Host`, `HostFormat`, `HostParts` | A name or an address, read and written by the one format, which has no option; its parts, as a value function is handed them |
+| `HostPort`, `HostPortFormat` and builder | A host with an optional port; options `allow_idn`, `allow_no_port`, `min_port`, `max_port` |
+| `Mailbox`, `MailboxFormat` and builder | A local part and a domain, written as read; options `allow_dot_atom_domain`, `allow_internationalized`, `min_length`, `max_length` |
+| `Iri`, `IriFormat` and builder, `IriGrammar`, `IriParts` | A URI or IRI reference, written as read; options `grammar`, `min_length`, `max_length`, `allow_relative`, `schemes`, `allow_fragment`; where its parts stand |
+| `UriTemplate`, `UriTemplateFormat` and builder, `Value`, `Variables` | A template, its variables and `expand`, written as read; options `min_length`, `max_length`, `max_level` |
 | `decode_punycode`, `encode_punycode` | RFC 3492 |
 | `idna_property`, `IdnaProperty`, `idna_unicode_version` | A code point's IDNA2008 property, and the Unicode version it comes from |
 | `idna_character_violation`, `idna_has_right_to_left`, `idna_bidi_violation`, `IdnaBidiRule` | The place, in bytes, of the first character of a label that RFC 5892 does not permit; whether RFC 5893's Bidi rule applies to it; and the first of its six conditions that it breaks |
-| `BuildError` | Options that make no parser or format |
-| the `*Error`, `*Reason`, `*Constraint` types | A refusal: `Syntax { reason, index }` or `Constraint { constraint }`, with `bound` of an Iri, a mailbox and a URI Template; of a network, `HostBits` and `Bound { constraint, bound }`; of Punycode, `Limit { limit, bound, index }`; of a write, `Unwritable { reason }` |
+| `BuildError` | Options that make no format |
+| the `*Error`, `*Reason`, `*Constraint` types | A refusal: `Syntax { reason, index }`, `Constraint { constraint }`, a length's `Length { constraint, count, bound }` of a reference, a mailbox and a URI Template, a bound's `Bound { constraint, bound }` of a network, a host and port and a template; of a network, `HostBits`; of a reference's option, `Constraint { constraint, scheme_end }`; of Punycode, `Limit { limit, bound, index }`; of a write, `Unwritable { reason }` |
 | `UnwritableReason` | Why a value is not written: an EUI wider than the format's, or a prefix length wider than the address |
 
 A text is anything that gives its bytes (`T: AsRef<[u8]> + ?Sized`), and an index counts bytes. The
 text may be no UTF-8: an octet that is none is refused where it stands, as any other character
 that the text may not hold there is. Every reason has a stable `code()` and a `name()`, and every
 public enum is `#[non_exhaustive]`. A minor version may add a reason or a constraint; a caller
-that matches every one keeps a default arm. The parsers and formats of a family of options are
-values: those made of the same options once resolved are equal, and a setter at its default is the
-same as one left out.
+that matches every one keeps a default arm. The formats of a family of options are values: those
+made of the same options once resolved are equal, and a setter at its default is the same as one
+left out.
 
 A format reads a text and writes a value under the same options. `read` answers the value,
 `read_str` the text as given, borrowed, and `read_value` hands the value's parts to a function;
@@ -133,10 +141,23 @@ appends the text of its parts and `write_str` a text as given, each refusing wha
 refuses, with the same error, and writing nothing then; `is_writable`, `is_writable_parts` and
 `is_writable_str` answer whether. A caller's own error is made with `map_err`.
 
+Each write chooses one spelling. An address, a network and an EUI are spelled as above. A host
+name is its U-label form in lower case, a host the same or an address unbracketed, and a host and
+port the host with an IPv6 address bracketed, then `:` and the port in its fewest digits. A
+mailbox, a reference and a template are their text as read: their write is of that text, held to
+the format's options, so a value read under wider options may be refused. A name's A-label form,
+a bracketed host and a port's leading zeros are written as a text, by `write_str`. A value function
+is handed, of a host name, its text and whether it holds an A-label or a U-label; of a host,
+`HostParts`, a name's text and that, or an address's bits; of a host and port, those and the port;
+of a mailbox, its text and the place of its `@`; of a reference, its text and `IriParts`, where each
+part stands; and of a template, its text and level. `write_parts` of a host and of a host and port
+takes `HostParts` back, and appends a name's text as given, as `write_str` does, where `write`
+appends its U-label form. A mailbox, a reference and a template have no `write_parts`: their parts
+are their text.
+
 ## From 1.0
 
-The address, network and EUI reads are calls on a format, which writes too. The host name, host,
-host and port, mailbox, reference and template parsers are as they were.
+Every read is a call on a format, which writes too. Punycode's two functions are as they were.
 
 | 1.0 | Now |
 |---|---|
@@ -154,6 +175,27 @@ host and port, mailbox, reference and template parsers are as they were.
 | `is_eui48(text)`, `is_eui64(text)` | `EuiFormat::STANDARD.is_valid(text)`, `EuiFormat::new(EuiWidth::Eui64).is_valid(text)` |
 | `eui48_text(&octets)`, `eui64_text(&octets)` | `format.write(&mut text, &octets)`, or `format.write_parts(&mut text, number)` |
 | `Ipv4Network::parse`, `is_valid` and `FromStr`, which admit host bits | the same |
+| `HostName::parse(text)`, `HostName::is_valid(text)` | `HostNameFormat::STANDARD.read(text)`, `HostNameFormat::STANDARD.is_valid(text)` |
+| `HostNameParser` and its builder, `ANY`, `parse`, `is_valid` | `HostNameFormat` and its builder, `STANDARD`, `read`, `is_valid` |
+| `Host::parse(text)`, `Host::is_valid(text)` | `HostFormat::STANDARD.read(text)`, `HostFormat::STANDARD.is_valid(text)` |
+| `HostPort::parse(text)`, `HostPort::is_valid(text)` | `HostPortFormat::STANDARD.read(text)`, `HostPortFormat::STANDARD.is_valid(text)` |
+| `HostPortParser` and its builder, `ANY`, `parse`, `is_valid` | `HostPortFormat` and its builder, `STANDARD`, `read`, `is_valid` |
+| `HostPortParserError::Constraint { constraint: MinPort }`, `MaxPort` | `HostPortParserError::Bound { constraint, bound }`, with the option's figure |
+| `Mailbox::parse(text)`, `Mailbox::is_valid(text)` | `MailboxFormat::STANDARD.read(text)`, `MailboxFormat::STANDARD.is_valid(text)` |
+| `MailboxParser` and its builder, `ANY`, `parse`, `is_valid` | `MailboxFormat` and its builder, `STANDARD`, `read`, `is_valid`; `min_length` and `max_length` take a `u64` |
+| `MailboxParserError::Constraint { constraint, bound }` | `MailboxParserError::Length { constraint, count, bound }`, with the text's count of code points |
+| `Iri::parse_uri(text)`, `Iri::is_uri(text)` | `IriFormat::new(IriGrammar::Uri).read(text)`, `.is_valid(text)` |
+| `Iri::parse_iri(text)`, `Iri::is_iri(text)` | `IriFormat::STANDARD.read(text)`, `IriFormat::STANDARD.is_valid(text)` |
+| `IriParser::URI`, `IriParser::IRI` | `IriFormat::new(IriGrammar::Uri)`, `IriFormat::STANDARD` |
+| `IriParser::uri_builder()`, `IriParser::iri_builder()` | `IriFormat::builder().grammar(IriGrammar::Uri)`, `IriFormat::builder()` |
+| `IriParserError::Constraint { constraint: MinLength, bound }`, `MaxLength` | `IriParserError::Length { constraint, count, bound }` |
+| `IriParserError::Constraint { constraint, bound: None }` | `IriParserError::Constraint { constraint, scheme_end }`, where the scheme ends |
+| `UriTemplate::parse(text)`, `UriTemplate::is_valid(text)` | `UriTemplateFormat::STANDARD.read(text)`, `UriTemplateFormat::STANDARD.is_valid(text)` |
+| `UriTemplateParser` and its builder, `ANY`, `parse`, `is_valid` | `UriTemplateFormat` and its builder, `STANDARD`, `read`, `is_valid`; `min_length` and `max_length` take a `u64` |
+| `UriTemplateParserError::Constraint { constraint: MinLength, bound }`, `MaxLength` | `UriTemplateParserError::Length { constraint, count, bound }` |
+| `UriTemplateParserError::Constraint { constraint: MaxLevel, .. }` | `UriTemplateParserError::Bound { constraint, bound }`, with the option's figure |
+| `parser.violation(&value)` of a name, a host and port, a reference or a template | `format.is_writable(&value)`, and the error of `format.write` |
+| `HostName`, `Host`, `HostPort` and `Mailbox`'s `FromStr` | the same, as `STANDARD`'s read |
 
 ## What was read
 
@@ -175,20 +217,22 @@ text is read no further than its limit allows, which ltr8-unicode-units decides.
 
 | Type | Default | Upper bound |
 |---|---|---|
-| Reference (`IriParser`) | 8,192 | 65,536 |
-| URI Template (`UriTemplateParser`) | 8,192 | 65,536 |
+| Reference (`IriFormat`) | 8,192 | 65,536 |
+| URI Template (`UriTemplateFormat`) | 8,192 | 65,536 |
 | Mailbox, with `allow_dot_atom_domain` | 1,024 | 8,192 |
 
-- **A text past a length option** is refused as a constraint, `Constraint { constraint: MaxLength,
-  bound }` (or `MinLength`), with no index, and the message says code points: "more code points than
-  the max_length option admits". The `bound` is `Some` of the figure the length was held to, in code
-  points, `min_length` or `max_length` (the default where it is not set), and `None` for every other
-  option; it is the option's figure, and nothing of the text. A text that is
-  malformed is a `Syntax` refusal with a reason and an index, so the two are told apart by the
-  variant. The `is_valid` of a parser answers only whether.
+- **A text past a length option** is refused as a length, `Length { constraint: MaxLength, count,
+  bound }` (or `MinLength`), with no index, and the message says code points: "more code points
+  than the max_length option admits". The `bound` is the figure the length was held to, in code
+  points, `min_length` or `max_length` (the default where it is not set): it is the option's
+  figure, and nothing of the text. The `count` is the text's length in code points, which `read`
+  counts once it refuses; `try_read` and `is_valid` make no error and count no further than the
+  bound. A text that is malformed is a `Syntax` refusal with a reason and an index, so the two are
+  told apart by the variant.
 - **The mailbox row** applies only with `allow_dot_atom_domain`. Without it the standards bound the
-  local part (64 octets, RFC 5321) and the domain (253 octets as A-labels), and a builder given
-  `min_length` or `max_length` makes no parser: `build()` gives a `BuildError`.
+  local part (64 octets, RFC 5321) and the domain (253 octets as A-labels), which keep every mailbox
+  within 318 code points, and a builder given `min_length` or `max_length` makes no format:
+  `build()` gives a `BuildError`. `max_length()` answers 1,024 in every mode.
 - **A host name and Punycode have no length option**, so the eight-times rule does not apply and
   their length is not judged before the text is read. A host name is bounded by the standard's own
   limits, 63 octets a label and 253 octets a name, as A-labels, and a longer text is refused as a
@@ -198,7 +242,8 @@ text is read no further than its limit allows, which ltr8-unicode-units decides.
   `PunycodeError::Limit { limit: PunycodeLimit::TooLong, bound: 256, index }` before the text is
   decoded: the index is 0 of a text read, and none of a text written.
 - **Every family's error is its `...ParserError`**, the enum of the kinds it refuses (`Syntax`,
-  `Constraint`, for a network `HostBits` and `Bound`, for Punycode `Limit`, and for a format's write
+  `Constraint`, `Length` of a reference, a mailbox and a template, `Bound` of a network, a host and
+  port and a template, for a network `HostBits`, for Punycode `Limit`, and for a format's write
   `Unwritable`), and `#[non_exhaustive]`: a later version may add a kind, so a `match` on it keeps
   an arm for the rest. `HostError` has one kind, and `EuiError` two, `Syntax` and `Unwritable`.
 - **A host and port** is bounded by its host, as a host name is. A port's digits are not bounded,
@@ -212,19 +257,24 @@ text is read no further than its limit allows, which ltr8-unicode-units decides.
 To raise a default:
 
 ```rust
-use ltr8_internet::{IriConstraint, IriParser, IriParserError};
+use ltr8_internet::{IriConstraint, IriFormat, IriParserError};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let text = format!("http://example.com/{}", "a".repeat(10_000));
     // The default of 8,192 code points refuses it, for its length.
     assert!(matches!(
-        IriParser::iri_builder().build()?.parse(&text),
-        Err(IriParserError::Constraint { constraint: IriConstraint::MaxLength, .. })
+        IriFormat::STANDARD.read(&text),
+        Err(IriParserError::Length {
+            constraint: IriConstraint::MaxLength,
+            count: 10_019,
+            bound: 8192,
+            ..
+        })
     ));
-    // A parser raised to 16,384 code points reads it. The most that can be asked is 65,536.
-    let parser = IriParser::iri_builder().max_length(16_384).build()?;
-    assert!(parser.is_valid(&text));
-    assert!(IriParser::iri_builder().max_length(65_537).build().is_err());
+    // A format raised to 16,384 code points reads it. The most that can be asked is 65,536.
+    let format = IriFormat::builder().max_length(16_384).build()?;
+    assert!(format.is_valid(&text));
+    assert!(IriFormat::builder().max_length(65_537).build().is_err());
     Ok(())
 }
 ```
@@ -246,6 +296,13 @@ asks each case of `writing-options.json` of an address or a network that two opt
 whose host bits are refused under an option, and `a_network_of_an_option_is_read_to_its_last_bit`
 asks the 10 cases added to `address-options.json` and `cidr-options.json` that this port's types
 hold. The other 11 added there are of `other_family_network`.
+`a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read` asks each case of a host
+and port that two options refuse, `a_length_refusal_carries_the_count_and_the_bound` holds the
+count, in code points, of a length refusal of a reference, a mailbox and a template, and
+`the_cases_the_hub_added_to_names_and_punycode_are_answered` asks the 16 cases added to
+`host-name-idna.json` and the 7 added to `punycode.json` that a `str` holds, one of 257 code points
+among them, which the suite writes as an array and so names under `lone_surrogates`. The other 4
+added to `punycode.json` hold a lone surrogate.
 
 ## How much it costs
 

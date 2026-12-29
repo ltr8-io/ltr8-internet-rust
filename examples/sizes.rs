@@ -11,11 +11,11 @@ fn main() {
     println!("UriTemplate {}", size_of::<UriTemplate>());
     println!("Ipv4Network {}", size_of::<Ipv4Network>());
     println!("Ipv6Network {}", size_of::<Ipv6Network>());
-    println!("HostNameParser {}", size_of::<HostNameParser>());
-    println!("HostPortParser {}", size_of::<HostPortParser>());
-    println!("MailboxParser {}", size_of::<MailboxParser>());
-    println!("IriParser {}", size_of::<IriParser>());
-    println!("UriTemplateParser {}", size_of::<UriTemplateParser>());
+    println!("HostNameFormat {}", size_of::<HostNameFormat>());
+    println!("HostPortFormat {}", size_of::<HostPortFormat>());
+    println!("MailboxFormat {}", size_of::<MailboxFormat>());
+    println!("IriFormat {}", size_of::<IriFormat>());
+    println!("UriTemplateFormat {}", size_of::<UriTemplateFormat>());
     println!("Ipv4AddressFormat {}", size_of::<Ipv4AddressFormat>());
     println!("Ipv6NetworkFormat {}", size_of::<Ipv6NetworkFormat>());
     println!("EuiFormat {}", size_of::<EuiFormat>());

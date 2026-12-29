@@ -3,14 +3,14 @@
 A Rust library that reads URI and IRI references, URI Templates, IP addresses and networks, EUI
 addresses, host names by IDNA2008, hosts with ports, mailboxes and Punycode, strictly.
 
-`src/address.rs`, `network.rs` and `eui.rs` are the formats of addresses, networks and EUIs, which
-read and write, `src/sink.rs` the sealed sinks a format writes to, `src/iri.rs` and
-`template.rs` references and templates, `host_name.rs`, `host.rs` and `host_port.rs` names, hosts
-and ports, `idna.rs` and `punycode.rs` the labels of a name (`idna.rs` makes public
-`idna_property`, `idna_unicode_version`, `idna_character_violation`, `idna_has_right_to_left` and
-`idna_bidi_violation`), `mailbox.rs` mailboxes, `text.rs` the decoder of octets, and `error.rs`
-the shape of every refusal. `examples/search.rs` searches for the dearest text of each format and
-`examples/idna_table.rs` and `examples/sizes.rs` print tables.
+Every type is read and written by a format. `src/address.rs`, `network.rs` and `eui.rs` are the
+formats of addresses, networks and EUIs, `src/sink.rs` the sealed sinks a format writes to,
+`src/iri.rs` and `template.rs` the formats of references and templates, `host_name.rs`, `host.rs`
+and `host_port.rs` of names, hosts and ports, `idna.rs` and `punycode.rs` the labels of a name
+(`idna.rs` makes public `idna_property`, `idna_unicode_version`, `idna_character_violation`,
+`idna_has_right_to_left` and `idna_bidi_violation`), `mailbox.rs` of mailboxes, `text.rs` the
+decoder of octets, and `error.rs` the shape of every refusal. `examples/search.rs` searches for the
+dearest text of each format and `examples/idna_table.rs` and `examples/sizes.rs` print tables.
 
 `README.md` is the account a consumer reads.
 
@@ -168,11 +168,11 @@ Each is easy to break silently; the test that holds it is named.
 - **A refusal holds nothing of the text**: each message and each `Debug` is compared whole
   (`a_refusal_shows_nothing_of_the_text`, `a_refusal_says_its_reason_and_its_place`,
   `every_reason_and_every_option_has_a_name_of_its_own`).
-- **Parsers and formats of the same options once resolved are equal, hash alike and answer every
+- **Formats of the same options once resolved are equal, hash alike and answer every
   text alike**,
   and an option at its default is held as one left out (`tests/options.rs`). Lists of networks are
   held as sets: sorted, the wider kept where two start together, and sibling halves joined into
-  their parent except in the `within` of a network parser, where a network is no subnet of either
+  their parent except in the `within` of a network format, where a network is no subnet of either
   half of itself
   (`the_halves_of_a_network_are_the_network_where_the_option_asks_for_overlap_or_an_address`,
   `a_network_that_another_holds_is_dropped_whichever_starts_with_it`).
@@ -184,9 +184,13 @@ Each is easy to break silently; the test that holds it is named.
   `Vec<u8>`, in its one spelling, which reads back to the same value; a write refuses what the read
   refuses, with the same error, and a refused write appends nothing; `write_str` writes the text as
   given where `read_str` reads it (`what_a_format_reads_it_writes`,
-  `a_refused_write_writes_nothing_and_answers_as_the_read`, each accepted and each constraint case
-  of the suite in `tests/hub`). What no value holds is `Unwritable`: an EUI past its width, a prefix
-  length past the address's (`an_eui_of_another_width_is_unwritable`).
+  `what_a_host_name_host_mailbox_reference_or_template_format_reads_it_writes`,
+  `a_refused_write_writes_nothing_and_answers_as_the_read`,
+  `a_refused_write_of_a_name_or_a_reference_writes_nothing_and_answers_as_the_read`, each accepted
+  and each constraint case of the suite in `tests/hub`). A value function's parts are what a write
+  by parts takes back, of a host and of a host and port. A mailbox, a reference and a template are
+  written as their text, held to the format's options. What no value holds is `Unwritable`: an EUI
+  past its width, a prefix length past the address's (`an_eui_of_another_width_is_unwritable`).
 - **A format's accessors rebuild it**: a format built again from them is equal
   (`a_format_built_again_from_its_accessors_is_equal`, and each format of the suite in
   `tests/hub`), and a caller binds one read and one write a type, its own through `read_value` and
@@ -199,8 +203,9 @@ Each is easy to break silently; the test that holds it is named.
   labels and octets that are no UTF-8 (`tests/idna_questions.rs`).
 - **A refusal of octets that are no UTF-8 shows nothing of them**, no `U+` name, escape or
   replacement character (`a_refusal_of_ill_formed_octets_shows_nothing_of_them`).
-- **A length refusal says code points, and its message states no figure**: the figure is in the
-  error's `bound`, as data (`a_length_refusal_says_code_points_and_names_no_place`).
+- **A length refusal says code points, and its message states no figure**: the figures are in the
+  error's `count` and `bound`, as data (`a_length_refusal_says_code_points_and_names_no_place`,
+  `a_length_refusal_carries_the_count_and_the_bound`).
 - **Every read agrees with a second reading** that knows no line of the library: the standard
   library's address readers, bounds of networks, round trips of Punycode and of names, and random
   octets that must never panic (`tests/second_reading.rs`).
@@ -214,8 +219,8 @@ Each is easy to break silently; the test that holds it is named.
   (`examples/search.rs`, a step of CI).
 - **Every public enum is `#[non_exhaustive]`**, held by a `compile_fail` doctest on each, beside a
   twin that compiles. `BuildError`'s field is private, held the same way.
-- **Every setter, `build` and the builder of a parser or format that holds no list are `const`**
-  (`a_parser_of_no_list_is_a_constant`, `a_parser_of_no_list_is_made_in_a_static`), and a format
+- **Every setter, `build` and the builder of a format that holds no list are `const`**
+  (`a_format_of_no_list_is_a_constant`, `a_format_of_no_list_is_made_in_a_static`), and a format
   is shared between threads unchanged (`a_format_is_shared_between_threads_and_does_not_change`).
 - **Every public type is `Send`, `Sync`, `UnwindSafe` and `RefUnwindSafe`**
   (`the_types_are_send_sync_unwind_safe_and_debug`), every refusal is an error with no source

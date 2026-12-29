@@ -3,7 +3,7 @@
 //! of its own, and a differential test holds the answers to what the read of a host name does.
 
 use ltr8_internet::{
-    HostName, HostNameParserError, HostNameReason, IdnaBidiRule, encode_punycode,
+    HostName, HostNameFormat, HostNameParserError, HostNameReason, IdnaBidiRule, encode_punycode,
     idna_bidi_violation, idna_character_violation, idna_has_right_to_left,
 };
 
@@ -177,7 +177,7 @@ fn a_bidi_answer_holds_with_or_without_the_rule_applying() {
     // The rule is judged whether or not it applies: a caller asks the first question first.
     assert!(!idna_has_right_to_left("1abc"));
     assert_eq!(idna_bidi_violation("1abc"), Some(IdnaBidiRule::Rule1));
-    assert!(HostName::parse("1abc.example").is_ok());
+    assert!(HostNameFormat::STANDARD.read("1abc.example").is_ok());
 }
 
 // The differential test: a deterministic generator, and no dependency.
@@ -261,7 +261,7 @@ fn check_label(label: &[u8], forms: &[Vec<u8>]) -> Vec<Option<HostNameReason>> {
     let bidi = idna_bidi_violation(label);
     let mut kinds = Vec::new();
     for form in forms {
-        let read = reason_of(HostName::parse(form));
+        let read = reason_of(HostNameFormat::STANDARD.read(form));
         kinds.push(read.map(|(reason, _)| reason));
         match read {
             Some((reason, _)) if is_layout(reason) => {}
@@ -332,7 +332,7 @@ fn the_questions_agree_with_the_read_of_a_name_of_two_labels() {
             continue;
         }
         let name = format!("{a}.{b}");
-        let read = reason_of(HostName::parse(&name));
+        let read = reason_of(HostNameFormat::STANDARD.read(&name));
         if read.is_some_and(|(reason, _)| {
             is_layout(reason) || reason == HostNameReason::LastLabelDigit
         }) {
@@ -371,7 +371,7 @@ fn the_questions_agree_with_the_read_of_octets_that_are_no_utf_8() {
             .collect();
         check_label(&label, std::slice::from_ref(&label));
         if matches!(
-            reason_of(HostName::parse(&label)),
+            reason_of(HostNameFormat::STANDARD.read(&label)),
             Some((HostNameReason::CharacterNotPermitted, _))
         ) {
             refused += 1;

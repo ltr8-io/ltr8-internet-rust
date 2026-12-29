@@ -1,12 +1,18 @@
-//! The address, network and EUI formats: each read of a text, of octets and of a slice, their quiet
-//! forms and their checks, the write rule, a refused write, and what a format holds.
+//! The formats: each read of a text, of octets and of a slice, their quiet forms and their checks,
+//! the write rule, a refused write, and what a format holds. The address, network and EUI formats
+//! come first, then the host name, host, host and port, mailbox, reference and template formats.
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use ltr8_internet::{
     AddressConstraint, AddressParserError, AddressReason, EuiError, EuiFormat, EuiReason, EuiWidth,
-    Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat, Ipv6AddressFormat, Ipv6Network,
-    Ipv6NetworkFormat, NetworkParserError, UnwritableReason,
+    Host, HostError, HostFormat, HostName, HostNameConstraint, HostNameFormat, HostNameParserError,
+    HostNameReason, HostParts, HostPort, HostPortConstraint, HostPortFormat, HostPortParserError,
+    HostPortReason, HostReason, Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat,
+    Ipv6AddressFormat, Ipv6Network, Ipv6NetworkFormat, Iri, IriConstraint, IriFormat, IriGrammar,
+    IriParserError, IriParts, Mailbox, MailboxConstraint, MailboxFormat, MailboxParserError,
+    MailboxReason, NetworkParserError, UnwritableReason, UriTemplate, UriTemplateConstraint,
+    UriTemplateFormat, UriTemplateParserError,
 };
 
 const EUI64: EuiFormat = EuiFormat::new(EuiWidth::Eui64);
@@ -578,6 +584,846 @@ fn a_format_is_shared_between_threads_and_does_not_change() {
         thread.join().unwrap();
     }
     assert_eq!(*held, copy);
+}
+
+/// The pieces of a text that the six other formats are asked of: of names, addresses, ports,
+/// mailboxes, references and templates.
+const NAMED: [&str; 40] = [
+    "a",
+    "B",
+    "z9",
+    "-",
+    ".",
+    ".",
+    "xn--bcher-kva",
+    "XN--",
+    "b\u{fc}cher",
+    "\u{5d0}",
+    "\u{200d}",
+    "1",
+    "255",
+    "0",
+    ":",
+    ":",
+    "80",
+    "065536",
+    "[",
+    "]",
+    "::1",
+    "@",
+    "\"",
+    "%41",
+    "%",
+    "/",
+    "//",
+    "?",
+    "#",
+    "{",
+    "}",
+    "+",
+    ",",
+    "*",
+    ":3",
+    "s:",
+    "http:",
+    "\u{e9}",
+    " ",
+    "\u{1f600}",
+];
+
+fn named(random: &mut Random) -> String {
+    match random.below(6) {
+        0 => {
+            let labels: Vec<String> = (0..1 + random.below(3))
+                .map(|_| random.text(&NAMED[..11], 3))
+                .collect();
+            labels.join(".")
+        }
+        1 => format!("{}:{}", random.text(&NAMED[..11], 4), random.below(70_000)),
+        2 => format!(
+            "{}@{}",
+            random.text(&NAMED[..8], 3),
+            random.text(&NAMED[..8], 3)
+        ),
+        3 => format!(
+            "http://{}/{}",
+            random.text(&NAMED[..8], 3),
+            random.text(&NAMED, 3)
+        ),
+        4 => format!("{{{}}}", random.text(&NAMED[..4], 3)),
+        _ => random.text(&NAMED, 8),
+    }
+}
+
+/// The parts that a write by parts takes of a host, its name's text being its U-label form.
+fn parts_of(host: &Host) -> HostParts<'_> {
+    match host {
+        Host::Name(name) => HostParts::Name {
+            text: name.unicode(),
+            idn: name.is_internationalized(),
+        },
+        Host::Ipv4(address) => HostParts::Ipv4(u32::from(*address)),
+        Host::Ipv6(address) => HostParts::Ipv6(u128::from(*address)),
+        _ => unreachable!("a host of a kind the test does not know"),
+    }
+}
+
+/// A read of a text, of its octets and of an owned copy answer alike; the quiet read and the check
+/// answer as the read; `read_str` answers the caller's own text; and `write_str` writes the text as
+/// given where it reads it, and refuses as the read does.
+macro_rules! read_alike {
+    ($format:expr, $text:expr) => {{
+        let (format, text) = (&$format, $text);
+        let read = format.read(text);
+        assert_eq!(format.read(text.as_bytes()), read, "{text:?}");
+        assert_eq!(format.read(&text.to_owned()), read, "{text:?}");
+        assert_eq!(format.try_read(text), read.clone().ok(), "{text:?}");
+        assert_eq!(format.is_valid(text), read.is_ok(), "{text:?}");
+        let given = format.read_str(text);
+        assert_eq!(given.map(|_| ()), read.clone().map(|_| ()), "{text:?}");
+        if let Ok(given) = given {
+            assert!(core::ptr::eq(given, text));
+        }
+        assert_eq!(format.try_read_str(text).is_some(), read.is_ok());
+        let mut sink = String::from("^");
+        let wrote = format.write_str(&mut sink, text);
+        assert_eq!(wrote, read.clone().map(|_| ()), "{text:?}");
+        assert_eq!(format.is_writable_str(text), read.is_ok());
+        assert_eq!(sink[1..], *if read.is_ok() { text } else { "" });
+        read
+    }};
+}
+
+/// What each of the six reads it writes, by value, by parts where there are parts, into a text and
+/// into octets, to the one spelling of the value, which reads back to the same value; and what a
+/// value function is handed is what a write by parts takes back.
+#[test]
+fn what_a_host_name_host_mailbox_reference_or_template_format_reads_it_writes() {
+    let mut random = Random(0x9E37_79B9_7F4A_7C15);
+    let mut written = [0usize; 7];
+    let uri = IriFormat::new(IriGrammar::Uri);
+    for _ in 0..100_000 {
+        let text = named(&mut random);
+        let text = text.as_str();
+        quiet_alike(text, &uri);
+        if let Ok(name) = read_alike!(HostNameFormat::STANDARD, text) {
+            let mut by_value = String::new();
+            HostNameFormat::STANDARD
+                .write(&mut by_value, &name)
+                .unwrap();
+            assert_eq!(by_value, name.unicode());
+            let mut octets = Vec::new();
+            HostNameFormat::STANDARD.write(&mut octets, &name).unwrap();
+            assert_eq!(octets, by_value.as_bytes());
+            assert_eq!(HostNameFormat::STANDARD.read(&by_value).as_ref(), Ok(&name));
+            assert!(HostNameFormat::STANDARD.is_writable(&name));
+            let handed = HostNameFormat::STANDARD.read_value(text, |given, idn| {
+                assert!(core::ptr::eq(given, text));
+                idn
+            });
+            assert_eq!(handed, Ok(name.is_internationalized()));
+            written[0] += 1;
+        }
+        if let Ok(host) = read_alike!(HostFormat::STANDARD, text) {
+            let mut by_value = String::from("^");
+            HostFormat::STANDARD.write(&mut by_value, &host).unwrap();
+            let mut by_parts = Vec::from(*b"^");
+            HostFormat::STANDARD
+                .write_parts(&mut by_parts, parts_of(&host))
+                .unwrap();
+            assert_eq!(by_value.as_bytes(), by_parts, "{text:?}");
+            assert_eq!(by_value[1..], host.to_string());
+            assert_eq!(
+                HostFormat::STANDARD.read(&by_value[1..]).as_ref(),
+                Ok(&host)
+            );
+            let again = HostFormat::STANDARD
+                .read_value(text, |parts| {
+                    let mut sink = String::new();
+                    HostFormat::STANDARD.write_parts(&mut sink, parts).unwrap();
+                    sink
+                })
+                .unwrap();
+            assert_eq!(HostFormat::STANDARD.read(&again).as_ref(), Ok(&host));
+            written[1] += 1;
+        }
+        if let Ok(host_port) = read_alike!(HostPortFormat::STANDARD, text) {
+            let mut by_value = String::new();
+            HostPortFormat::STANDARD
+                .write(&mut by_value, &host_port)
+                .unwrap();
+            assert_eq!(by_value, host_port.to_string());
+            let mut by_parts = String::new();
+            HostPortFormat::STANDARD
+                .write_parts(&mut by_parts, parts_of(host_port.host()), host_port.port())
+                .unwrap();
+            assert_eq!(by_value, by_parts);
+            assert_eq!(
+                HostPortFormat::STANDARD.read(&by_value).as_ref(),
+                Ok(&host_port)
+            );
+            let again = HostPortFormat::STANDARD
+                .read_value(text, |host, port| {
+                    let mut sink = String::new();
+                    HostPortFormat::STANDARD
+                        .write_parts(&mut sink, host, port)
+                        .unwrap();
+                    sink
+                })
+                .unwrap();
+            assert_eq!(
+                HostPortFormat::STANDARD.read(&again).as_ref(),
+                Ok(&host_port)
+            );
+            written[2] += 1;
+        }
+        if let Ok(mailbox) = read_alike!(MailboxFormat::STANDARD, text) {
+            let mut by_value = Vec::new();
+            MailboxFormat::STANDARD
+                .write(&mut by_value, &mailbox)
+                .unwrap();
+            assert_eq!(by_value, text.as_bytes());
+            let at = MailboxFormat::STANDARD
+                .read_value(text, |given, at| (given.len(), at))
+                .unwrap();
+            assert_eq!(at, (text.len(), mailbox.local_part().len()));
+            written[3] += 1;
+        }
+        for (format, slot) in [(&IriFormat::STANDARD, 4), (&uri, 5)] {
+            if let Ok(iri) = read_alike!(format, text) {
+                let mut by_value = String::new();
+                format.write(&mut by_value, &iri).unwrap();
+                assert_eq!(by_value, text);
+                let parts = format.read_value(text, |_, parts| parts).unwrap();
+                assert_eq!(sliced(text, parts), whole(&iri), "{text:?}");
+                written[slot] += 1;
+            }
+        }
+        if let Ok(template) = read_alike!(UriTemplateFormat::STANDARD, text) {
+            let mut by_value = String::new();
+            UriTemplateFormat::STANDARD
+                .write(&mut by_value, &template)
+                .unwrap();
+            assert_eq!(by_value, text);
+            assert_eq!(
+                UriTemplateFormat::STANDARD.read_value(text, |_, level| level),
+                Ok(template.level())
+            );
+            written[6] += 1;
+        }
+    }
+    assert!(written.iter().all(|&count| count > 1_500), "{written:?}");
+}
+
+/// Each format's quiet read by a value function hands what its read by a value function hands, the
+/// parts whole, a name's text among them, and answers `None` where that read refuses.
+fn quiet_alike(text: &str, uri: &IriFormat) {
+    let name = HostNameFormat::STANDARD;
+    assert_eq!(
+        name.try_read_value(text, |given, idn| (given, idn)),
+        name.read_value(text, |given, idn| (given, idn)).ok(),
+        "{text:?}"
+    );
+    let host = HostFormat::STANDARD;
+    assert_eq!(
+        host.try_read_value(text, |parts| parts),
+        host.read_value(text, |parts| parts).ok(),
+        "{text:?}"
+    );
+    let host_port = HostPortFormat::STANDARD;
+    assert_eq!(
+        host_port.try_read_value(text, |parts, port| (parts, port)),
+        host_port.read_value(text, |parts, port| (parts, port)).ok(),
+        "{text:?}"
+    );
+    let mailbox = MailboxFormat::STANDARD;
+    assert_eq!(
+        mailbox.try_read_value(text, |given, at| (given, at)),
+        mailbox.read_value(text, |given, at| (given, at)).ok(),
+        "{text:?}"
+    );
+    for format in [&IriFormat::STANDARD, uri] {
+        assert_eq!(
+            format.try_read_value(text, |given, parts| (given, parts)),
+            format.read_value(text, |given, parts| (given, parts)).ok(),
+            "{text:?}"
+        );
+    }
+    let template = UriTemplateFormat::STANDARD;
+    assert_eq!(
+        template.try_read_value(text, |given, level| (given, level)),
+        template
+            .read_value(text, |given, level| (given, level))
+            .ok(),
+        "{text:?}"
+    );
+}
+
+type Whole<'a> = [Option<&'a str>; 7];
+
+fn whole(iri: &Iri) -> Whole<'_> {
+    [
+        iri.scheme(),
+        iri.userinfo(),
+        iri.host(),
+        iri.port(),
+        Some(iri.path()),
+        iri.query(),
+        iri.fragment(),
+    ]
+}
+
+fn sliced(text: &str, parts: IriParts) -> Whole<'_> {
+    let part = |range: Option<core::ops::Range<usize>>| range.map(|range| &text[range]);
+    [
+        part(parts.scheme()),
+        part(parts.userinfo()),
+        part(parts.host()),
+        part(parts.port()),
+        Some(&text[parts.path()]),
+        part(parts.query()),
+        part(parts.fragment()),
+    ]
+}
+
+/// The value function is handed the parts once, and never for a text refused; a slice's index is
+/// of the slice.
+#[test]
+fn a_value_function_of_a_name_or_a_reference_is_handed_its_parts_once() {
+    let mut called = 0;
+    let format = HostPortFormat::builder().min_port(1000).build().unwrap();
+    assert!(matches!(
+        format.read_value("a:80", |_, _| called += 1),
+        Err(HostPortParserError::Bound { .. })
+    ));
+    assert_eq!(format.try_read_value("a:80", |_, _| called += 1), None);
+    assert!(
+        HostNameFormat::STANDARD
+            .read_value("a..b", |_, _| called += 1)
+            .is_err()
+    );
+    assert!(
+        HostFormat::STANDARD
+            .read_value("1.2.3", |_| called += 1)
+            .is_err()
+    );
+    assert!(
+        MailboxFormat::STANDARD
+            .read_value("a@", |_, _| called += 1)
+            .is_err()
+    );
+    assert!(
+        IriFormat::STANDARD
+            .read_value("a b", |_, _| called += 1)
+            .is_err()
+    );
+    assert!(
+        UriTemplateFormat::STANDARD
+            .read_value("{a", |_, _| called += 1)
+            .is_err()
+    );
+    assert_eq!(called, 0);
+    assert_eq!(
+        HostPortFormat::STANDARD.read_value("[::1]:080", |host, port| {
+            called += 1;
+            (host, port)
+        }),
+        Ok((HostParts::Ipv6(1), Some(80)))
+    );
+    assert_eq!(called, 1);
+    assert_eq!(
+        HostFormat::STANDARD.read_value("192.0.2.1", |host| host),
+        Ok(HostParts::Ipv4(0xC000_0201))
+    );
+    assert_eq!(
+        HostPortFormat::STANDARD.read_value("Example.COM:1", |host, _| host),
+        Ok(HostParts::Name {
+            text: "Example.COM",
+            idn: false
+        })
+    );
+    let larger = "--a@b..c--";
+    let HostNameParserError::Syntax { reason, index, .. } =
+        HostNameFormat::STANDARD.read(&larger[4..8]).unwrap_err()
+    else {
+        panic!("no syntax");
+    };
+    assert_eq!((reason, index), (HostNameReason::EmptyLabel, Some(2)));
+    let HostPortParserError::Syntax { reason, index, .. } =
+        HostPortFormat::STANDARD.read(&larger[4..8]).unwrap_err()
+    else {
+        panic!("no syntax");
+    };
+    assert_eq!(
+        (reason, index),
+        (HostPortReason::Host(HostReason::EmptyLabel), Some(2))
+    );
+}
+
+/// A write is refused for what the format's read refuses, with the same error, and a refused write
+/// leaves the sink as it was.
+#[test]
+fn a_refused_write_of_a_name_or_a_reference_writes_nothing_and_answers_as_the_read() {
+    fn kept<E: PartialEq + core::fmt::Debug>(
+        write: impl Fn(&mut String) -> Result<(), E>,
+        read: Result<(), E>,
+    ) -> Result<(), E> {
+        let mut sink = String::from("kept");
+        let wrote = write(&mut sink);
+        assert_eq!(wrote, read);
+        if wrote.is_err() {
+            assert_eq!(sink, "kept");
+        }
+        wrote
+    }
+    // A name of a U-label, read where it is admitted and written where it is not.
+    let ascii = HostNameFormat::builder().allow_idn(false).build().unwrap();
+    let name: HostName = "b\u{fc}cher.example".parse().unwrap();
+    let wrote = kept(
+        |sink| ascii.write(sink, &name),
+        ascii.read("b\u{fc}cher.example").map(|_| ()),
+    );
+    assert!(matches!(
+        wrote,
+        Err(HostNameParserError::Constraint {
+            constraint: HostNameConstraint::AllowIdn,
+            ..
+        })
+    ));
+    assert!(!ascii.is_writable(&name));
+    // The bounds on a port, and a host and port of no port.
+    let ports = HostPortFormat::builder()
+        .min_port(1000)
+        .max_port(2000)
+        .allow_no_port(false)
+        .build()
+        .unwrap();
+    for (text, error) in [
+        ("a:80", Some("Bound { constraint: MinPort, bound: 1000 }")),
+        (
+            "[::1]:2001",
+            Some("Bound { constraint: MaxPort, bound: 2000 }"),
+        ),
+        ("a", Some("Constraint { constraint: AllowNoPort }")),
+        ("a:1500", None),
+    ] {
+        let host_port: HostPort = text.parse().unwrap();
+        let read = ports.read(text).map(|_| ());
+        let wrote = kept(|sink| ports.write(sink, &host_port), read);
+        assert_eq!(wrote.err().map(|e| format!("{e:?}")).as_deref(), error);
+        let by_parts = kept(
+            |sink| ports.write_parts(sink, parts_of(host_port.host()), host_port.port()),
+            wrote,
+        );
+        assert_eq!(by_parts.is_ok(), ports.is_writable(&host_port));
+        assert_eq!(
+            ports.is_writable_parts(parts_of(host_port.host()), host_port.port()),
+            error.is_none()
+        );
+    }
+    // A name's text given as parts is judged as a host name, so that no address's text is written
+    // as a name; and what is refused writes nothing.
+    for text in ["a..b", "1.2.3.4", "a b", "", "::1"] {
+        let name = HostParts::Name { text, idn: false };
+        let mut sink = String::from("kept");
+        let host = HostFormat::STANDARD.write_parts(&mut sink, name);
+        assert!(matches!(host, Err(HostError::Syntax { .. })), "{text:?}");
+        assert!(!HostFormat::STANDARD.is_writable_parts(name));
+        assert!(matches!(
+            HostPortFormat::STANDARD.write_parts(&mut sink, name, Some(1)),
+            Err(HostPortParserError::Syntax { .. })
+        ));
+        assert_eq!(sink, "kept");
+    }
+    // A name's `idn` is not read: the text says it.
+    let mut sink = String::new();
+    let refused = ascii_ports().write_parts(
+        &mut sink,
+        HostParts::Name {
+            text: "b\u{fc}cher.example",
+            idn: false,
+        },
+        Some(1),
+    );
+    assert!(matches!(
+        refused,
+        Err(HostPortParserError::Constraint {
+            constraint: HostPortConstraint::AllowIdn,
+            ..
+        })
+    ));
+    assert!(
+        HostNameFormat::STANDARD.is_writable(&"a".parse().unwrap())
+            && HostFormat::STANDARD.is_writable(&"::1".parse().unwrap())
+    );
+    // A mailbox, a reference and a template are written as their text, held to the format's
+    // options.
+    let wide = MailboxFormat::builder()
+        .allow_internationalized(true)
+        .allow_dot_atom_domain(true)
+        .build()
+        .unwrap();
+    let mailbox: Mailbox = wide.read("\u{e9}@a").unwrap();
+    let wrote = kept(
+        |sink| MailboxFormat::STANDARD.write(sink, &mailbox),
+        MailboxFormat::STANDARD.read("\u{e9}@a").map(|_| ()),
+    );
+    assert!(matches!(wrote, Err(MailboxParserError::Syntax { .. })));
+    let short = MailboxFormat::builder()
+        .allow_dot_atom_domain(true)
+        .max_length(4)
+        .build()
+        .unwrap();
+    let mailbox = wide.read("ab@cd").unwrap();
+    let wrote = kept(
+        |sink| short.write(sink, &mailbox),
+        short.read("ab@cd").map(|_| ()),
+    );
+    assert!(matches!(
+        wrote,
+        Err(MailboxParserError::Length {
+            constraint: MailboxConstraint::MaxLength,
+            count: 5,
+            bound: 4,
+            ..
+        })
+    ));
+    assert!(!short.is_writable(&mailbox));
+    let https = IriFormat::builder().schemes(&["HTTPS"]).build().unwrap();
+    let iri: Iri = IriFormat::STANDARD.read("ftp://a").unwrap();
+    let wrote = kept(
+        |sink| https.write(sink, &iri),
+        https.read("ftp://a").map(|_| ()),
+    );
+    assert!(matches!(
+        wrote,
+        Err(IriParserError::Constraint {
+            constraint: IriConstraint::Schemes,
+            scheme_end: Some(3),
+            ..
+        })
+    ));
+    let relative = IriFormat::STANDARD.read("/a").unwrap();
+    let absolute = IriFormat::builder().allow_relative(false).build().unwrap();
+    assert!(matches!(
+        absolute.write(&mut String::new(), &relative),
+        Err(IriParserError::Constraint {
+            constraint: IriConstraint::AllowRelative,
+            scheme_end: None,
+            ..
+        })
+    ));
+    let iri = IriFormat::STANDARD.read("http://\u{e9}").unwrap();
+    let uri = IriFormat::new(IriGrammar::Uri);
+    let wrote = kept(
+        |sink| uri.write(sink, &iri),
+        uri.read("http://\u{e9}").map(|_| ()),
+    );
+    assert!(matches!(
+        wrote,
+        Err(IriParserError::Syntax { index: 7, .. })
+    ));
+    assert!(!uri.is_writable(&iri));
+    let level = UriTemplateFormat::builder().max_level(1).build().unwrap();
+    let template: UriTemplate = UriTemplateFormat::STANDARD.read("{+a}").unwrap();
+    let wrote = kept(
+        |sink| level.write(sink, &template),
+        level.read("{+a}").map(|_| ()),
+    );
+    assert!(matches!(
+        wrote,
+        Err(UriTemplateParserError::Bound {
+            constraint: UriTemplateConstraint::MaxLevel,
+            bound: 1,
+            ..
+        })
+    ));
+    assert!(!level.is_writable(&template));
+}
+
+fn ascii_ports() -> HostPortFormat {
+    HostPortFormat::builder().allow_idn(false).build().unwrap()
+}
+
+/// A length is refused with the text's count of code points, which the read counts once it
+/// refuses, and with the bound in force; the quiet read and the check count nothing.
+#[test]
+fn a_length_refusal_carries_the_count_and_the_bound() {
+    let text = format!("s:/{}", "\u{e9}".repeat(9000));
+    assert!(matches!(
+        IriFormat::STANDARD.read(&text),
+        Err(IriParserError::Length {
+            constraint: IriConstraint::MaxLength,
+            count: 9003,
+            bound: 8192,
+            ..
+        })
+    ));
+    assert_eq!(IriFormat::STANDARD.try_read(&text), None);
+    let least = UriTemplateFormat::builder().min_length(5).build().unwrap();
+    assert!(matches!(
+        least.read("{\u{1f600}}"),
+        Err(UriTemplateParserError::Length {
+            constraint: UriTemplateConstraint::MinLength,
+            count: 3,
+            bound: 5,
+            ..
+        })
+    ));
+    // An ill-formed subpart is one code point.
+    let mut octets = b"s:/".to_vec();
+    octets.extend(std::iter::repeat_n([0xE2u8, 0x82], 8190).flatten());
+    assert!(matches!(
+        IriFormat::STANDARD.read(&octets),
+        Err(IriParserError::Length { count: 8193, .. })
+    ));
+    let long = format!("a@{}", "b".repeat(2000));
+    let format = MailboxFormat::builder()
+        .allow_dot_atom_domain(true)
+        .build()
+        .unwrap();
+    assert!(matches!(
+        format.read(&long),
+        Err(MailboxParserError::Length {
+            constraint: MailboxConstraint::MaxLength,
+            count: 2002,
+            bound: 1024,
+            ..
+        })
+    ));
+    assert_eq!(MailboxFormat::STANDARD.max_length(), 1024);
+    assert_eq!(format.max_length(), 1024);
+    assert_eq!(IriFormat::STANDARD.max_length(), 8192);
+    assert_eq!(UriTemplateFormat::STANDARD.max_length(), 8192);
+}
+
+/// A write by parts appends a name's text as given, where a write by value appends its U-label
+/// form; both read back to an equal host, and to an equal host and port.
+#[test]
+fn a_write_by_parts_appends_a_names_text_as_given() {
+    let host = HostFormat::STANDARD.read("Example.COM").unwrap();
+    let (mut parts, mut value) = (String::new(), String::new());
+    HostFormat::STANDARD
+        .read_value("Example.COM", |given| {
+            HostFormat::STANDARD.write_parts(&mut parts, given)
+        })
+        .unwrap()
+        .unwrap();
+    HostFormat::STANDARD.write(&mut value, &host).unwrap();
+    assert_eq!(
+        (parts.as_str(), value.as_str()),
+        ("Example.COM", "example.com")
+    );
+    assert_eq!(HostFormat::STANDARD.read(&parts), Ok(host.clone()));
+    let host_port = HostPortFormat::STANDARD.read("Example.COM:080").unwrap();
+    let (mut parts, mut value) = (String::new(), String::new());
+    HostPortFormat::STANDARD
+        .read_value("Example.COM:080", |given, port| {
+            HostPortFormat::STANDARD.write_parts(&mut parts, given, port)
+        })
+        .unwrap()
+        .unwrap();
+    HostPortFormat::STANDARD
+        .write(&mut value, &host_port)
+        .unwrap();
+    assert_eq!(
+        (parts.as_str(), value.as_str()),
+        ("Example.COM:80", "example.com:80")
+    );
+    assert_eq!(HostPortFormat::STANDARD.read(&parts), Ok(host_port));
+}
+
+/// A mailbox's length is judged only with `allow_dot_atom_domain`: a text past 1,024 code points
+/// that the format of no option reads is refused by its grammar, and a `min_length` refusal
+/// carries `min_length` as its bound, counted in code points.
+#[test]
+fn a_mailbox_is_judged_by_its_length_only_with_a_dot_atom_domain() {
+    let long = format!("{}@example.com", "a".repeat(2000));
+    let refused = MailboxFormat::STANDARD.read(&long);
+    assert!(matches!(
+        refused,
+        Err(MailboxParserError::Syntax {
+            reason: MailboxReason::LocalPartTooLong,
+            index: None,
+            ..
+        })
+    ));
+    let mut text = String::new();
+    assert_eq!(
+        MailboxFormat::STANDARD.write_str(&mut text, &long),
+        refused.map(|_| ())
+    );
+    assert!(text.is_empty());
+    let least = MailboxFormat::builder()
+        .allow_dot_atom_domain(true)
+        .min_length(9)
+        .build()
+        .unwrap();
+    let short = "\u{1f600}@\u{e9}.\u{1f600}";
+    assert!(matches!(
+        least.read(short),
+        Err(MailboxParserError::Length {
+            constraint: MailboxConstraint::MinLength,
+            count: 5,
+            bound: 9,
+            ..
+        })
+    ));
+    assert_eq!(least.try_read(short), None);
+}
+
+/// The formats of the six answer what they hold, a format built again from its accessors is
+/// equal, and options that admit nothing make no format, and say why.
+#[test]
+fn a_name_or_reference_format_built_again_is_equal_and_one_of_nothing_is_not_made() {
+    let ports = HostPortFormat::builder()
+        .allow_idn(false)
+        .min_port(1)
+        .build()
+        .unwrap();
+    assert_eq!(
+        (
+            ports.allow_idn(),
+            ports.allow_no_port(),
+            ports.min_port(),
+            ports.max_port()
+        ),
+        (false, true, 1, 65535)
+    );
+    let again = HostPortFormat::builder()
+        .allow_idn(ports.allow_idn())
+        .allow_no_port(ports.allow_no_port())
+        .min_port(ports.min_port())
+        .max_port(ports.max_port())
+        .build();
+    assert_eq!(again, Ok(ports));
+    assert_eq!(
+        HostPortFormat::builder()
+            .min_port(0)
+            .max_port(65535)
+            .build(),
+        Ok(HostPortFormat::STANDARD)
+    );
+    assert_eq!(HostPortFormat::default(), HostPortFormat::STANDARD);
+    assert_eq!(HostNameFormat::default(), HostNameFormat::STANDARD);
+    assert!(HostNameFormat::STANDARD.allow_idn());
+    assert_eq!(HostFormat::default(), HostFormat::STANDARD);
+    assert_eq!(MailboxFormat::default(), MailboxFormat::STANDARD);
+    assert_eq!(UriTemplateFormat::default(), UriTemplateFormat::STANDARD);
+    assert_eq!(IriFormat::default(), IriFormat::STANDARD);
+    assert_eq!(IriFormat::STANDARD.grammar(), IriGrammar::Iri);
+    assert_eq!(IriGrammar::default(), IriGrammar::Iri);
+    let iri = IriFormat::builder()
+        .grammar(IriGrammar::Uri)
+        .min_length(2)
+        .max_length(100)
+        .allow_relative(false)
+        .schemes(&["HTTP", "https", "http"])
+        .allow_fragment(false)
+        .build()
+        .unwrap();
+    let schemes: Vec<&str> = iri
+        .schemes()
+        .unwrap()
+        .iter()
+        .map(|scheme| &**scheme)
+        .collect();
+    assert_eq!(schemes, ["http", "https"]);
+    let again = IriFormat::builder()
+        .grammar(iri.grammar())
+        .min_length(iri.min_length())
+        .max_length(iri.max_length())
+        .allow_relative(iri.allow_relative())
+        .schemes(&schemes)
+        .allow_fragment(iri.allow_fragment())
+        .build();
+    assert_eq!(again.as_ref(), Ok(&iri));
+    let template = UriTemplateFormat::builder()
+        .min_length(1)
+        .max_length(10)
+        .max_level(2)
+        .build()
+        .unwrap();
+    assert_eq!(
+        (
+            template.min_length(),
+            template.max_length(),
+            template.max_level()
+        ),
+        (1, 10, 2)
+    );
+    let mailbox = MailboxFormat::builder()
+        .allow_dot_atom_domain(true)
+        .allow_internationalized(true)
+        .min_length(3)
+        .max_length(50)
+        .build()
+        .unwrap();
+    let again = MailboxFormat::builder()
+        .allow_dot_atom_domain(mailbox.allow_dot_atom_domain())
+        .allow_internationalized(mailbox.allow_internationalized())
+        .min_length(mailbox.min_length())
+        .max_length(mailbox.max_length())
+        .build();
+    assert_eq!(again, Ok(mailbox));
+    for (built, message) in [
+        (
+            HostPortFormat::builder()
+                .min_port(2)
+                .max_port(1)
+                .build()
+                .map(|_| ()),
+            "min_port is above max_port",
+        ),
+        (
+            MailboxFormat::builder()
+                .allow_dot_atom_domain(true)
+                .max_length(0)
+                .build()
+                .map(|_| ()),
+            "max_length is 0, which admits no text",
+        ),
+        (
+            MailboxFormat::builder()
+                .allow_dot_atom_domain(true)
+                .max_length(8193)
+                .build()
+                .map(|_| ()),
+            "max_length is above 8192, the most there is",
+        ),
+        (
+            IriFormat::builder().max_length(65537).build().map(|_| ()),
+            "max_length is above 65536, the most there is",
+        ),
+        (
+            IriFormat::builder().schemes(&[]).build().map(|_| ()),
+            "schemes is empty, which admits no reference",
+        ),
+        (
+            UriTemplateFormat::builder()
+                .min_length(3)
+                .max_length(2)
+                .build()
+                .map(|_| ()),
+            "min_length is above max_length",
+        ),
+        (
+            UriTemplateFormat::builder()
+                .max_level(5)
+                .build()
+                .map(|_| ()),
+            "max_level is outside 1 to 4",
+        ),
+        (
+            UriTemplateFormat::builder()
+                .max_level(0)
+                .build()
+                .map(|_| ()),
+            "max_level is outside 1 to 4",
+        ),
+    ] {
+        assert_eq!(built.unwrap_err().to_string(), message);
+    }
 }
 
 /// A write judges its value under the options in the read's order: an address `within` and then
@@ -1342,5 +2188,235 @@ fn a_network_of_an_option_is_read_to_its_last_bit() {
             }
             Some(error) => assert_eq!(format!("{:?}", read.unwrap_err()), error, "{id}"),
         }
+    }
+}
+
+/// A write of a host and port judges the options in the read's order: `allow_idn`,
+/// `allow_no_port`, `min_port` and then `max_port`. Each is a case of the hub's
+/// `writing-options.json` whose value two options or more refuse; each writes nothing, by value
+/// and by parts, and answers as the read of the value's text.
+#[test]
+fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
+    type Case<'a> = (
+        &'a str,
+        Option<bool>,
+        Option<bool>,
+        Option<u16>,
+        Option<u16>,
+        &'a str,
+        &'a str,
+    );
+    let cases: &[Case] = &[
+        (
+            "writing-options.host-port.31",
+            None,
+            None,
+            Some(80),
+            Some(80),
+            "example.com:79",
+            "Bound { constraint: MinPort, bound: 80 }",
+        ),
+        (
+            "writing-options.host-port.33",
+            None,
+            None,
+            Some(80),
+            Some(80),
+            "example.com:81",
+            "Bound { constraint: MaxPort, bound: 80 }",
+        ),
+        (
+            "writing-options.host-port.43",
+            None,
+            None,
+            Some(1024),
+            Some(8080),
+            "example.com:80",
+            "Bound { constraint: MinPort, bound: 1024 }",
+        ),
+        (
+            "writing-options.host-port.46",
+            None,
+            None,
+            Some(1024),
+            Some(8080),
+            "example.com:9000",
+            "Bound { constraint: MaxPort, bound: 8080 }",
+        ),
+        (
+            "writing-options.host-port.47",
+            None,
+            None,
+            Some(1024),
+            Some(8080),
+            "192.0.2.1:1023",
+            "Bound { constraint: MinPort, bound: 1024 }",
+        ),
+        (
+            "writing-options.host-port.48",
+            None,
+            None,
+            Some(1024),
+            Some(8080),
+            "192.0.2.1:8081",
+            "Bound { constraint: MaxPort, bound: 8080 }",
+        ),
+        (
+            "writing-options.host-port.49",
+            None,
+            None,
+            Some(1024),
+            Some(8080),
+            "[2001:db8::1]:1023",
+            "Bound { constraint: MinPort, bound: 1024 }",
+        ),
+        (
+            "writing-options.host-port.51",
+            Some(false),
+            Some(false),
+            None,
+            None,
+            "b\u{fc}cher.example",
+            "Constraint { constraint: AllowIdn",
+        ),
+        (
+            "writing-options.host-port.52",
+            Some(false),
+            Some(false),
+            None,
+            None,
+            "example.com",
+            "Constraint { constraint: AllowNoPort",
+        ),
+        (
+            "writing-options.host-port.53",
+            Some(false),
+            Some(false),
+            None,
+            None,
+            "b\u{fc}cher.example:80",
+            "Constraint { constraint: AllowIdn",
+        ),
+        (
+            "writing-options.host-port.54",
+            Some(false),
+            None,
+            Some(1024),
+            None,
+            "b\u{fc}cher.example:80",
+            "Constraint { constraint: AllowIdn",
+        ),
+        (
+            "writing-options.host-port.55",
+            Some(false),
+            None,
+            Some(1024),
+            None,
+            "example.com:80",
+            "Bound { constraint: MinPort, bound: 1024 }",
+        ),
+        (
+            "writing-options.host-port.56",
+            Some(false),
+            None,
+            Some(1024),
+            None,
+            "b\u{fc}cher.example",
+            "Constraint { constraint: AllowIdn",
+        ),
+        (
+            "writing-options.host-port.57",
+            None,
+            Some(false),
+            None,
+            Some(1023),
+            "example.com",
+            "Constraint { constraint: AllowNoPort",
+        ),
+        (
+            "writing-options.host-port.58",
+            None,
+            Some(false),
+            None,
+            Some(1023),
+            "example.com:1024",
+            "Bound { constraint: MaxPort, bound: 1023 }",
+        ),
+        (
+            "writing-options.host-port.60",
+            Some(false),
+            Some(false),
+            Some(1024),
+            Some(8080),
+            "b\u{fc}cher.example",
+            "Constraint { constraint: AllowIdn",
+        ),
+        (
+            "writing-options.host-port.61",
+            Some(false),
+            Some(false),
+            Some(1024),
+            Some(8080),
+            "example.com",
+            "Constraint { constraint: AllowNoPort",
+        ),
+        (
+            "writing-options.host-port.62",
+            Some(false),
+            Some(false),
+            Some(1024),
+            Some(8080),
+            "example.com:80",
+            "Bound { constraint: MinPort, bound: 1024 }",
+        ),
+        (
+            "writing-options.host-port.63",
+            Some(false),
+            Some(false),
+            Some(1024),
+            Some(8080),
+            "example.com:9000",
+            "Bound { constraint: MaxPort, bound: 8080 }",
+        ),
+        (
+            "writing-options.host-port.65",
+            Some(false),
+            Some(false),
+            Some(1024),
+            Some(8080),
+            "b\u{fc}cher.example:9000",
+            "Constraint { constraint: AllowIdn",
+        ),
+    ];
+    for &(id, idn, no_port, min, max, text, error) in cases {
+        let mut builder = HostPortFormat::builder();
+        if let Some(idn) = idn {
+            builder = builder.allow_idn(idn);
+        }
+        if let Some(no_port) = no_port {
+            builder = builder.allow_no_port(no_port);
+        }
+        if let Some(min) = min {
+            builder = builder.min_port(min);
+        }
+        if let Some(max) = max {
+            builder = builder.max_port(max);
+        }
+        let format = builder.build().unwrap();
+        let value = HostPortFormat::STANDARD.read(text).unwrap();
+        let mut sink = String::from("kept");
+        let wrote = format.write(&mut sink, &value).unwrap_err();
+        assert!(format!("{wrote:?}").starts_with(error), "{id}: {wrote:?}");
+        let parts = parts_of(value.host());
+        assert_eq!(
+            format.write_parts(&mut sink, parts, value.port()),
+            Err(wrote),
+            "{id}"
+        );
+        assert_eq!(format.write_str(&mut sink, text), Err(wrote), "{id}");
+        assert_eq!(format.read(text).map(|_| ()), Err(wrote), "{id}");
+        assert!(!format.is_writable(&value), "{id}");
+        assert!(!format.is_writable_parts(parts, value.port()), "{id}");
+        assert_eq!(sink, "kept", "{id}");
     }
 }

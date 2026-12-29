@@ -6,12 +6,14 @@ use core::error::Error;
 use core::fmt;
 use core::str::FromStr;
 
+use crate::address::judged_str;
 use crate::error::{BuildError, code_enum, refusal_error};
 use crate::idna::{
     Layout, breaks_bidi_rule, character_violation, has_right_to_left, is_decimal_number,
     layout_problem,
 };
 use crate::punycode::{self, Label};
+use crate::sink::Sink;
 use crate::text::{decode, to_char};
 
 code_enum! {
@@ -68,7 +70,8 @@ code_enum! {
 
 refusal_error! {
     option_only;
-    /// A text refused as a host name, or a name that a parser's options refuse.
+    /// A text refused as a host name, or a name that a format's options refuse: what every read
+    /// and write of a [`HostNameFormat`] answers when it refuses.
     ///
     /// A refusal holds nothing of the text, so it is safe to log. Both variants are
     /// `#[non_exhaustive]`:
@@ -94,7 +97,7 @@ refusal_error! {
     /// ```
     HostNameParserError, HostNameReason, HostNameConstraint, Option<usize>,
     "The text is no host name.",
-    "The text is a host name that the parser's options refuse."
+    "The text is a host name that the format's options refuse, or a write's name is."
 }
 
 pub(crate) type Fault = (HostNameReason, Option<usize>);
@@ -109,7 +112,7 @@ const UNICODE_MAX: usize = 4 * NAME_MAX;
 
 /// The two forms of a name, built on the stack as its labels are read, so that a name that is
 /// kept is made in one allocation and one that is only asked about in none, but for the run of
-/// combining marks that the README names under Kept memory.
+/// combining marks that [`HostNameFormat`] names under Allocation.
 pub(crate) struct Forms {
     ascii: [u8; NAME_MAX],
     unicode: [u8; UNICODE_MAX],
@@ -362,9 +365,9 @@ pub(crate) fn scan(t: &[u8], forms: &mut Forms) -> Result<(), Fault> {
 /// has no label beyond ASCII.
 ///
 /// ```
-/// use ltr8_internet::HostName;
+/// use ltr8_internet::HostNameFormat;
 ///
-/// let name = HostName::parse("Stra\u{df}e.Example")?;
+/// let name = HostNameFormat::STANDARD.read("Stra\u{df}e.Example")?;
 /// assert_eq!(name.ascii(), "xn--strae-oqa.example");
 /// assert_eq!(name.unicode(), "stra\u{df}e.example");
 /// assert_eq!(name.to_string(), "stra\u{df}e.example");
@@ -378,26 +381,6 @@ pub struct HostName {
 }
 
 impl HostName {
-    /// Reads a host name with no option: any name, IDNA2008's.
-    ///
-    /// A text is anything that gives its bytes, a `str` or octets that may be no UTF-8, and an
-    /// index counts bytes. A range of a larger text is read from a slice of it, and an index
-    /// counts from the slice's start.
-    ///
-    /// # Errors
-    ///
-    /// The text is no host name, with the [`HostNameReason`] and the index of the character, the
-    /// label or the name it names.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, HostNameParserError> {
-        HostNameParser::ANY.parse(text)
-    }
-
-    /// Whether the text is a host name that [`parse`](Self::parse) reads.
-    #[must_use]
-    pub fn is_valid<T: AsRef<[u8]> + ?Sized>(text: &T) -> bool {
-        HostNameParser::ANY.is_valid(text)
-    }
-
     pub(crate) fn from_forms(forms: &Forms) -> Self {
         let ascii = forms.ascii();
         let mut text = alloc::string::String::with_capacity(
@@ -453,100 +436,248 @@ impl fmt::Display for HostName {
 impl FromStr for HostName {
     type Err = HostNameParserError;
 
+    /// [`HostNameFormat::STANDARD`]'s read.
     fn from_str(text: &str) -> Result<Self, HostNameParserError> {
-        Self::parse(text)
+        HostNameFormat::STANDARD.read(text)
     }
 }
 
-/// A reader of host names whose one option decides whether a name beyond ASCII is admitted.
+/// Why a text is refused, before the error is made.
+enum Judged {
+    Syntax(Fault),
+    AllowIdn,
+}
+
+/// Reads and writes a host name, under one option that decides whether a name beyond ASCII is
+/// admitted: one value for both directions.
 ///
 /// | Option | Admits |
 /// |---|---|
 /// | `allow_idn` | where `false`, a name of no A-label or U-label |
 ///
-/// The option is judged once the text is a host name. A parser with the option given as `true`,
-/// its default, is equal to one with none, and equal parsers answer every text alike. A name is
+/// The option is judged once the text is a host name. A format with the option given as `true`,
+/// its default, is equal to one with none, and equal formats answer every text alike. A name is
 /// bounded by its standards, 63 octets a label and 253 a name, and has no length option.
 ///
-/// ```
-/// use ltr8_internet::{HostNameConstraint, HostNameParser, HostNameParserError};
+/// A write spells a name as its U-label form, [`HostName::unicode`], in lower case, as `Display`
+/// does: the one spelling of the name, which the read gives back as an equal name. Its A-label
+/// form, [`HostName::ascii`], is written as a text, by [`write_str`](Self::write_str), which
+/// appends a text as given where the read reads it.
 ///
-/// static ASCII_ONLY: HostNameParser = match HostNameParser::builder().allow_idn(false).build() {
-///     Ok(parser) => parser,
+/// # Allocation
+///
+/// A check, a quiet read and a refusal allocate nothing, and a read the name it keeps, with one
+/// exception. A label that NFC's quick check leaves open, as one holding U+0301 is, and that holds
+/// a run of combining marks, counted after canonical decomposition, of four or more before another
+/// character of the label, or of five or more at its end, allocates in every call that judges a
+/// text as a host name: `x` and four U+0301 before `y`, or U+1E17 and two U+0301 before `y`, where
+/// `x` and four U+0301 at the label's end allocate nothing. The calls are each read, quiet read,
+/// check and write of a text of this format, of [`HostFormat`](crate::HostFormat) and of
+/// [`HostPortFormat`](crate::HostPortFormat), their `write_parts` and `is_writable_parts`, and
+/// those of a [`MailboxFormat`](crate::MailboxFormat) whose domain is internationalized. The cause
+/// is the NFC check of the released ltr8-unicode-identifier, which allocates for such a run, and
+/// the exception goes when that check stops allocating.
+///
+/// ```
+/// use ltr8_internet::{HostNameConstraint, HostNameFormat, HostNameParserError};
+///
+/// static ASCII_ONLY: HostNameFormat = match HostNameFormat::builder().allow_idn(false).build() {
+///     Ok(format) => format,
 ///     Err(_) => panic!("options that admit something"),
 /// };
 ///
 /// assert!(ASCII_ONLY.is_valid("example.com"));
 /// assert!(matches!(
-///     ASCII_ONLY.parse("xn--strae-oqa.example"),
+///     ASCII_ONLY.read("xn--strae-oqa.example"),
 ///     Err(HostNameParserError::Constraint { constraint: HostNameConstraint::AllowIdn, .. }),
 /// ));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct HostNameParser {
-    allow_idn: Option<bool>,
+pub struct HostNameFormat {
+    allow_idn: bool,
 }
 
-/// The options of a [`HostNameParser`]. A setter that is called twice keeps the second.
+/// The options of a [`HostNameFormat`]. A setter that is called twice keeps the second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[must_use]
-pub struct HostNameParserBuilder {
+pub struct HostNameFormatBuilder {
     allow_idn: Option<bool>,
 }
 
-impl HostNameParser {
-    /// The parser with no option set: any host name. It is what [`HostName::parse`] reads with.
-    pub const ANY: Self = Self { allow_idn: None };
+impl HostNameFormat {
+    /// The format with no option set: any host name, IDNA2008's.
+    pub const STANDARD: Self = Self { allow_idn: true };
 
-    /// Begins a parser whose options are set one at a time.
-    pub const fn builder() -> HostNameParserBuilder {
-        HostNameParserBuilder { allow_idn: None }
+    /// Begins a format whose options are set one at a time.
+    pub const fn builder() -> HostNameFormatBuilder {
+        HostNameFormatBuilder { allow_idn: None }
+    }
+
+    /// Whether a name may hold an A-label or a U-label: `true` where `allow_idn` is not set.
+    #[must_use]
+    pub const fn allow_idn(&self) -> bool {
+        self.allow_idn
+    }
+
+    /// Judges the text, writing the name's two forms into `forms`. The refusal is told as a
+    /// [`Judged`] so that a quiet read and a check make no error.
+    fn judge(&self, t: &[u8], forms: &mut Forms) -> Result<(), Judged> {
+        scan(t, forms).map_err(Judged::Syntax)?;
+        self.held(forms.internationalized)
+    }
+
+    /// The read's error of a text refused.
+    fn error(judged: Judged) -> HostNameParserError {
+        match judged {
+            Judged::Syntax((reason, index)) => HostNameParserError::Syntax { reason, index },
+            Judged::AllowIdn => HostNameParserError::Constraint {
+                constraint: HostNameConstraint::AllowIdn,
+            },
+        }
+    }
+
+    fn held(&self, internationalized: bool) -> Result<(), Judged> {
+        if internationalized && !self.allow_idn {
+            return Err(Judged::AllowIdn);
+        }
+        Ok(())
     }
 
     /// Reads the text to a host name.
     ///
+    /// A text is anything that gives its bytes, a `str` or octets that may be no UTF-8, and an
+    /// index counts bytes from the start of the text given, a slice of a larger one among them.
+    ///
     /// # Errors
     ///
-    /// The text is no host name, or it is one that the options refuse.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(
-        &self,
-        text: &T,
-    ) -> Result<HostName, HostNameParserError> {
+    /// The text is no host name, with the [`HostNameReason`] and the index of the character, the
+    /// label or the name it names, or it is one that the option refuses.
+    pub fn read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<HostName, HostNameParserError> {
         let mut forms = Forms::new();
-        self.read(text.as_ref(), &mut forms)?;
+        self.judge(text.as_ref(), &mut forms).map_err(Self::error)?;
         Ok(HostName::from_forms(&forms))
     }
 
-    /// Whether the text is one that [`parse`](Self::parse) reads.
+    /// What [`read`](Self::read) answers, or `None` where it refuses. It makes no error.
+    #[must_use]
+    pub fn try_read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Option<HostName> {
+        let mut forms = Forms::new();
+        self.judge(text.as_ref(), &mut forms).ok()?;
+        Some(HostName::from_forms(&forms))
+    }
+
+    /// Reads the text and answers it as it was given, borrowed: a text that
+    /// [`read`](Self::read) reads, refused where `read` refuses it, with the same error.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read`](Self::read).
+    pub fn read_str<'t, T: AsRef<[u8]> + ?Sized>(
+        &self,
+        text: &'t T,
+    ) -> Result<&'t str, HostNameParserError> {
+        let text = text.as_ref();
+        self.judge(text, &mut Forms::new()).map_err(Self::error)?;
+        Ok(judged_str(text))
+    }
+
+    /// What [`read_str`](Self::read_str) answers, or `None` where it refuses.
+    #[must_use]
+    pub fn try_read_str<'t, T: AsRef<[u8]> + ?Sized>(&self, text: &'t T) -> Option<&'t str> {
+        let text = text.as_ref();
+        self.judge(text, &mut Forms::new()).ok()?;
+        Some(judged_str(text))
+    }
+
+    /// Reads the text and answers what the caller's function makes of the text as given and
+    /// whether the name holds an A-label or a U-label. Where it holds none, the name's two forms
+    /// are the text with ASCII's letters in lower case. The function is called once, after the text
+    /// is judged by the option, and never for a text refused.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read`](Self::read).
+    pub fn read_value<'t, V, T: AsRef<[u8]> + ?Sized>(
+        &self,
+        text: &'t T,
+        value: impl FnOnce(&'t str, bool) -> V,
+    ) -> Result<V, HostNameParserError> {
+        let text = text.as_ref();
+        let mut forms = Forms::new();
+        self.judge(text, &mut forms).map_err(Self::error)?;
+        Ok(value(judged_str(text), forms.internationalized))
+    }
+
+    /// What [`read_value`](Self::read_value) answers, or `None` where it refuses. It calls the
+    /// function only for a text it reads.
+    pub fn try_read_value<'t, V, T: AsRef<[u8]> + ?Sized>(
+        &self,
+        text: &'t T,
+        value: impl FnOnce(&'t str, bool) -> V,
+    ) -> Option<V> {
+        let text = text.as_ref();
+        let mut forms = Forms::new();
+        self.judge(text, &mut forms).ok()?;
+        Some(value(judged_str(text), forms.internationalized))
+    }
+
+    /// Whether [`read`](Self::read) reads the text. It makes no error, and allocates nothing but
+    /// for the run of combining marks that the format names under Allocation.
     #[must_use]
     pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
-        self.read(text.as_ref(), &mut Forms::new()).is_ok()
+        self.judge(text.as_ref(), &mut Forms::new()).is_ok()
     }
 
-    pub(crate) fn read(&self, t: &[u8], forms: &mut Forms) -> Result<(), HostNameParserError> {
-        scan(t, forms).map_err(|(reason, index)| HostNameParserError::Syntax { reason, index })?;
-        match self.judge(forms.internationalized) {
-            Some(constraint) => Err(HostNameParserError::Constraint { constraint }),
-            None => Ok(()),
-        }
+    /// Appends the name's U-label form, [`HostName::unicode`], which the format's
+    /// [`read`](Self::read) gives back as an equal name.
+    ///
+    /// # Errors
+    ///
+    /// The option refuses the name, as a read of it refuses it:
+    /// [`HostNameParserError::Constraint`]. Nothing is appended.
+    pub fn write<S: Sink>(&self, sink: &mut S, name: &HostName) -> Result<(), HostNameParserError> {
+        self.held(name.is_internationalized())
+            .map_err(Self::error)?;
+        sink.append(name.unicode());
+        Ok(())
     }
 
-    fn judge(&self, internationalized: bool) -> Option<HostNameConstraint> {
-        if self.allow_idn == Some(false) && internationalized {
-            Some(HostNameConstraint::AllowIdn)
-        } else {
-            None
-        }
+    /// Appends the text as it is, where [`read_str`](Self::read_str) reads it, so that a text read
+    /// and written goes both ways unchanged under every option. A name's A-label form is written
+    /// so, and a name's parts are its text.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read`](Self::read) of the text. Nothing is appended.
+    pub fn write_str<S: Sink>(&self, sink: &mut S, text: &str) -> Result<(), HostNameParserError> {
+        self.judge(text.as_bytes(), &mut Forms::new())
+            .map_err(Self::error)?;
+        sink.append(text);
+        Ok(())
     }
 
-    /// The option that a host name breaks, or none.
+    /// Whether [`write`](Self::write) writes the name. It spells nothing and allocates nothing.
     #[must_use]
-    pub fn violation(&self, name: &HostName) -> Option<HostNameConstraint> {
-        self.judge(name.is_internationalized())
+    pub fn is_writable(&self, name: &HostName) -> bool {
+        self.held(name.is_internationalized()).is_ok()
+    }
+
+    /// Whether [`write_str`](Self::write_str) writes the text, which is where
+    /// [`is_valid`](Self::is_valid) is true.
+    #[must_use]
+    pub fn is_writable_str(&self, text: &str) -> bool {
+        self.is_valid(text)
     }
 }
 
-impl HostNameParserBuilder {
+impl Default for HostNameFormat {
+    /// [`HostNameFormat::STANDARD`].
+    fn default() -> Self {
+        Self::STANDARD
+    }
+}
+
+impl HostNameFormatBuilder {
     /// Where `false`, admits only a name with no A-label and no U-label, which is a name of
     /// ASCII labels alone. Where `true`, or not set, admits any name.
     pub const fn allow_idn(mut self, allow: bool) -> Self {
@@ -554,18 +685,15 @@ impl HostNameParserBuilder {
         self
     }
 
-    /// Makes the parser. An option given as its default is held as one left out.
+    /// Makes the format. An option given as its default is held as one left out.
     ///
     /// # Errors
     ///
-    /// None: no options of this parser admit nothing. It is a `Result` so that a parser is made as
-    /// every other is, and an option that does can be added.
-    pub const fn build(self) -> Result<HostNameParser, BuildError> {
-        Ok(HostNameParser {
-            allow_idn: match self.allow_idn {
-                Some(false) => Some(false),
-                _ => None,
-            },
+    /// None: no option of this format admits nothing. It is a `Result` so that a format is made
+    /// as every other is, and an option that does can be added.
+    pub const fn build(self) -> Result<HostNameFormat, BuildError> {
+        Ok(HostNameFormat {
+            allow_idn: !matches!(self.allow_idn, Some(false)),
         })
     }
 }

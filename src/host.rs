@@ -6,9 +6,10 @@ use core::fmt::{self, Write as _};
 use core::net::{Ipv4Addr, Ipv6Addr};
 use core::str::FromStr;
 
-use crate::address::{scan_ipv4, scan_ipv6};
+use crate::address::{append_address, judged_str, scan_ipv4, scan_ipv6};
 use crate::error::{at, code_enum};
 use crate::host_name::{self, Forms, HostName};
+use crate::sink::Sink;
 use crate::text::Stack;
 
 code_enum! {
@@ -83,7 +84,8 @@ impl From<host_name::HostNameReason> for HostReason {
     }
 }
 
-/// A text refused as a host.
+/// A text refused as a host: what every read of a [`HostFormat`] answers when it refuses, and a
+/// write of a text or of a name's parts, which judges the text as a read does.
 ///
 /// The variant is `#[non_exhaustive]`, so that a member can be added to it and another variant to
 /// the enum, and a program cannot make one:
@@ -119,7 +121,7 @@ pub enum HostError {
     Syntax {
         /// What is wrong.
         reason: HostReason,
-        /// Where, in bytes from the start of what was read. `NAME_TOO_LONG` has none.
+        /// Where, in bytes from the start of the text given. `NAME_TOO_LONG` has none.
         index: Option<usize>,
     },
 }
@@ -224,42 +226,6 @@ pub(crate) fn scan(t: &[u8], forms: &mut Forms) -> Result<Read, Fault> {
         .map_err(|(reason, index)| (reason.into(), index))
 }
 
-impl Host {
-    /// Reads a host: a text that begins `[` or holds `:` is an IPv6 address, bracketed or bare;
-    /// otherwise an IPv4 address; otherwise, where it is digits and dots, it is refused as no
-    /// IPv4 address; otherwise a host name. A zone identifier is refused.
-    ///
-    /// A text is anything that gives its bytes, and an index counts bytes.
-    ///
-    /// # Errors
-    ///
-    /// The text is no host, with the [`HostReason`] and its index.
-    ///
-    /// ```
-    /// use ltr8_internet::Host;
-    ///
-    /// assert!(matches!(Host::parse("[2001:db8::1]")?, Host::Ipv6(_)));
-    /// assert!(matches!(Host::parse("192.0.2.1")?, Host::Ipv4(_)));
-    /// assert!(matches!(Host::parse("example.com")?, Host::Name(_)));
-    /// # Ok::<(), ltr8_internet::HostError>(())
-    /// ```
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, HostError> {
-        let mut forms = Forms::new();
-        match scan(text.as_ref(), &mut forms) {
-            Ok(Read::Name) => Ok(Self::Name(HostName::from_forms(&forms))),
-            Ok(Read::Ipv4(address)) => Ok(Self::Ipv4(address)),
-            Ok(Read::Ipv6(address)) => Ok(Self::Ipv6(address)),
-            Err((reason, index)) => Err(HostError::Syntax { reason, index }),
-        }
-    }
-
-    /// Whether the text is a host that [`parse`](Self::parse) reads.
-    #[must_use]
-    pub fn is_valid<T: AsRef<[u8]> + ?Sized>(text: &T) -> bool {
-        scan(text.as_ref(), &mut Forms::new()).is_ok()
-    }
-}
-
 impl fmt::Display for Host {
     /// The name's U-label form or the address's text, with no brackets, padded as a `String` is.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -282,7 +248,307 @@ impl fmt::Display for Host {
 impl FromStr for Host {
     type Err = HostError;
 
+    /// [`HostFormat::STANDARD`]'s read.
     fn from_str(text: &str) -> Result<Self, HostError> {
-        Self::parse(text)
+        HostFormat::STANDARD.read(text)
+    }
+}
+
+/// The parts of a host, as a read hands them to a value function and a write by parts takes them:
+/// a name's text as given and whether it holds an A-label or a U-label, or an address's bits, the
+/// first octet the highest. A function that makes nothing of them makes a read that allocates
+/// nothing, but for the run of combining marks that
+/// [`HostNameFormat`](crate::HostNameFormat) names under Allocation.
+///
+/// `#[non_exhaustive]`: a `match` outside the crate has an arm for what a later version adds.
+///
+/// ```
+/// use ltr8_internet::HostParts;
+/// fn f(parts: HostParts<'_>) -> u8 {
+///     match parts {
+///         HostParts::Name { .. } => 0,
+///         HostParts::Ipv4(_) => 1,
+///         HostParts::Ipv6(_) => 2,
+///         _ => 99,
+///     }
+/// }
+/// ```
+///
+/// ```compile_fail,E0004
+/// use ltr8_internet::HostParts;
+/// fn f(parts: HostParts<'_>) -> u8 {
+///     match parts {
+///         HostParts::Name { .. } => 0,
+///         HostParts::Ipv4(_) => 1,
+///         HostParts::Ipv6(_) => 2,
+///     }
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum HostParts<'t> {
+    /// A host name: its text as given, and whether it holds an A-label or a U-label. Where it
+    /// holds none, its two forms are the text with ASCII's letters in lower case.
+    Name {
+        /// The name's text, as given.
+        text: &'t str,
+        /// Whether the name holds an A-label or a U-label. A write does not read it: the text
+        /// says it.
+        idn: bool,
+    },
+    /// An IPv4 address's bits.
+    Ipv4(u32),
+    /// An IPv6 address's bits, of a text bracketed or bare.
+    Ipv6(u128),
+}
+
+impl<'t> HostParts<'t> {
+    /// The parts of a text read as a host, `t` being that text.
+    pub(crate) fn of(read: &Read, t: &'t [u8], forms: &Forms) -> Self {
+        match read {
+            Read::Name => HostParts::Name {
+                text: judged_str(t),
+                idn: forms.internationalized,
+            },
+            Read::Ipv4(address) => HostParts::Ipv4(u32::from(*address)),
+            Read::Ipv6(address) => HostParts::Ipv6(u128::from(*address)),
+        }
+    }
+}
+
+/// The host a text was read as, its name kept from `forms`.
+pub(crate) fn host_of(read: Read, forms: &Forms) -> Host {
+    match read {
+        Read::Name => Host::Name(HostName::from_forms(forms)),
+        Read::Ipv4(address) => Host::Ipv4(address),
+        Read::Ipv6(address) => Host::Ipv6(address),
+    }
+}
+
+/// Appends a host's text: a name's U-label form, or an address's one spelling, with brackets
+/// about an IPv6 address where `bracketed`.
+pub(crate) fn append_host<S: Sink>(sink: &mut S, host: &Host, bracketed: bool) {
+    match host {
+        Host::Name(name) => sink.append(name.unicode()),
+        Host::Ipv4(address) => append_address(sink, address),
+        Host::Ipv6(address) => {
+            if bracketed {
+                sink.append_ascii(b'[');
+            }
+            append_address(sink, address);
+            if bracketed {
+                sink.append_ascii(b']');
+            }
+        }
+    }
+}
+
+/// Judges a name's text given as parts, as a host name, so that what is written reads back as a
+/// name: no host name is an address's text.
+pub(crate) fn judge_name(text: &str) -> Result<bool, Fault> {
+    let mut forms = Forms::new();
+    host_name::scan(text.as_bytes(), &mut forms)
+        .map_err(|(reason, index)| (reason.into(), index))?;
+    Ok(forms.internationalized)
+}
+
+/// Reads a host, and writes it: a name, a dotted quad or an IPv6 address, bracketed or bare. It has
+/// no option, so every format is [`HostFormat::STANDARD`], and it has no builder.
+///
+/// A text that begins `[` or holds `:` is an IPv6 address, bracketed or bare; otherwise an IPv4
+/// address; otherwise, where it is digits and dots, it is refused as no IPv4 address; otherwise a
+/// host name. A zone identifier is refused.
+///
+/// A host's value is its member's: `[::1]`, `::1` and `0:0:0:0:0:0:0:1` are one value, and
+/// `127.0.0.1` and `::ffff:127.0.0.1` are two. A write spells a host as `Display` does: a name's
+/// U-label form, a dotted quad, or an IPv6 address in RFC 5952's text, never bracketed. Every host
+/// is written: an `Ipv6Addr` holds no scope, which a text has no place for.
+///
+/// ```
+/// use ltr8_internet::{Host, HostFormat};
+///
+/// let host = HostFormat::STANDARD.read("[2001:DB8::1]")?;
+/// assert!(matches!(host, Host::Ipv6(_)));
+/// let mut text = String::new();
+/// HostFormat::STANDARD.write(&mut text, &host)?;
+/// assert_eq!(text, "2001:db8::1");
+/// # Ok::<(), ltr8_internet::HostError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HostFormat {
+    // A format of no option, which a program cannot make but as the one there is.
+    _none: (),
+}
+
+impl HostFormat {
+    /// The format of every host.
+    pub const STANDARD: Self = Self { _none: () };
+
+    fn judge(t: &[u8], forms: &mut Forms) -> Result<Read, HostError> {
+        scan(t, forms).map_err(|(reason, index)| HostError::Syntax { reason, index })
+    }
+
+    /// Reads the text to a host.
+    ///
+    /// A text is anything that gives its bytes, and an index counts bytes from the start of the
+    /// text given, a slice of a larger one among them.
+    ///
+    /// # Errors
+    ///
+    /// The text is no host, with the [`HostReason`] and its index.
+    pub fn read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<Host, HostError> {
+        let mut forms = Forms::new();
+        let read = Self::judge(text.as_ref(), &mut forms)?;
+        Ok(host_of(read, &forms))
+    }
+
+    /// What [`read`](Self::read) answers, or `None` where it refuses. It makes no error.
+    #[must_use]
+    pub fn try_read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Option<Host> {
+        let mut forms = Forms::new();
+        let read = scan(text.as_ref(), &mut forms).ok()?;
+        Some(host_of(read, &forms))
+    }
+
+    /// Reads the text and answers it as it was given, borrowed: a text that
+    /// [`read`](Self::read) reads, refused where `read` refuses it, with the same error.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read`](Self::read).
+    pub fn read_str<'t, T: AsRef<[u8]> + ?Sized>(&self, text: &'t T) -> Result<&'t str, HostError> {
+        let text = text.as_ref();
+        Self::judge(text, &mut Forms::new())?;
+        Ok(judged_str(text))
+    }
+
+    /// What [`read_str`](Self::read_str) answers, or `None` where it refuses.
+    #[must_use]
+    pub fn try_read_str<'t, T: AsRef<[u8]> + ?Sized>(&self, text: &'t T) -> Option<&'t str> {
+        let text = text.as_ref();
+        scan(text, &mut Forms::new()).ok()?;
+        Some(judged_str(text))
+    }
+
+    /// Reads the text and answers what the caller's function makes of the host's
+    /// [`HostParts`]. The function is called once, after the text is judged, and never for a text
+    /// refused.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read`](Self::read).
+    pub fn read_value<'t, V, T: AsRef<[u8]> + ?Sized>(
+        &self,
+        text: &'t T,
+        value: impl FnOnce(HostParts<'t>) -> V,
+    ) -> Result<V, HostError> {
+        let text = text.as_ref();
+        let mut forms = Forms::new();
+        let read = Self::judge(text, &mut forms)?;
+        Ok(value(HostParts::of(&read, text, &forms)))
+    }
+
+    /// What [`read_value`](Self::read_value) answers, or `None` where it refuses. It calls the
+    /// function only for a text it reads.
+    pub fn try_read_value<'t, V, T: AsRef<[u8]> + ?Sized>(
+        &self,
+        text: &'t T,
+        value: impl FnOnce(HostParts<'t>) -> V,
+    ) -> Option<V> {
+        let text = text.as_ref();
+        let mut forms = Forms::new();
+        let read = scan(text, &mut forms).ok()?;
+        Some(value(HostParts::of(&read, text, &forms)))
+    }
+
+    /// Whether [`read`](Self::read) reads the text. It makes no error, and allocates nothing but
+    /// for the run of combining marks that
+    /// [`HostNameFormat`](crate::HostNameFormat) names under Allocation.
+    #[must_use]
+    pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
+        scan(text.as_ref(), &mut Forms::new()).is_ok()
+    }
+
+    /// Appends the host as `Display` spells it: a name's U-label form, a dotted quad, or an IPv6
+    /// address in RFC 5952's text with no brackets, which [`read`](Self::read) gives back as an
+    /// equal host.
+    ///
+    /// # Errors
+    ///
+    /// None: the format has no option, and every host has a text. It is a `Result` so that a write
+    /// is made as every other is.
+    pub fn write<S: Sink>(&self, sink: &mut S, host: &Host) -> Result<(), HostError> {
+        append_host(sink, host, false);
+        Ok(())
+    }
+
+    /// Appends the host of these parts, so that what [`read_value`](Self::read_value) hands goes
+    /// both ways: the text appended reads back to an equal host. An address is spelled as
+    /// [`write`](Self::write) spells it. A name's text is judged as a host name and appended as
+    /// given, as [`write_str`](Self::write_str) appends a text, and not in the U-label form that
+    /// `write` appends: `Example.COM` is appended as `Example.COM`, where `write` of the host read
+    /// from it appends `example.com`. Its `idn` is not read.
+    ///
+    /// # Errors
+    ///
+    /// A name's text is no host name, with the [`HostReason`] and its index into the text. Nothing
+    /// is appended.
+    pub fn write_parts<S: Sink>(
+        &self,
+        sink: &mut S,
+        parts: HostParts<'_>,
+    ) -> Result<(), HostError> {
+        match parts {
+            HostParts::Name { text, .. } => {
+                judge_name(text).map_err(|(reason, index)| HostError::Syntax { reason, index })?;
+                sink.append(text);
+            }
+            HostParts::Ipv4(bits) => append_address(sink, Ipv4Addr::from(bits)),
+            HostParts::Ipv6(bits) => append_address(sink, Ipv6Addr::from(bits)),
+        }
+        Ok(())
+    }
+
+    /// Appends the text as it is, where [`read_str`](Self::read_str) reads it, so that a text read
+    /// and written goes both ways unchanged: a bracketed address, or a name's A-label form.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read`](Self::read) of the text. Nothing is appended.
+    pub fn write_str<S: Sink>(&self, sink: &mut S, text: &str) -> Result<(), HostError> {
+        Self::judge(text.as_bytes(), &mut Forms::new())?;
+        sink.append(text);
+        Ok(())
+    }
+
+    /// Whether [`write`](Self::write) writes the host: always, since every host has a text.
+    #[must_use]
+    pub fn is_writable(&self, host: &Host) -> bool {
+        let _ = host;
+        true
+    }
+
+    /// Whether [`write_parts`](Self::write_parts) writes the host of these parts: an address
+    /// always, and a name where its text is a host name.
+    #[must_use]
+    pub fn is_writable_parts(&self, parts: HostParts<'_>) -> bool {
+        match parts {
+            HostParts::Name { text, .. } => judge_name(text).is_ok(),
+            _ => true,
+        }
+    }
+
+    /// Whether [`write_str`](Self::write_str) writes the text, which is where
+    /// [`is_valid`](Self::is_valid) is true.
+    #[must_use]
+    pub fn is_writable_str(&self, text: &str) -> bool {
+        self.is_valid(text)
+    }
+}
+
+impl Default for HostFormat {
+    /// [`HostFormat::STANDARD`].
+    fn default() -> Self {
+        Self::STANDARD
     }
 }
