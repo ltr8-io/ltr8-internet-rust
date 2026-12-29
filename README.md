@@ -293,7 +293,9 @@ The suite's reader reads version 2 of the case format, at the hub's commit that
 format's options and the count of a length refusal. Until the reader reads it, the rules of the
 writes are held by tests of this port's own: `a_write_judges_the_options_in_the_order_of_the_read`
 asks each case of `writing-options.json` of an address or a network that two options refuse, or
-whose host bits are refused under an option.
+whose host bits are refused under an option, and `a_network_of_an_option_is_read_to_its_last_bit`
+asks the 10 cases added to `address-options.json` and `cidr-options.json` that this port's types
+hold. The other 11 added there are of `other_family_network`.
 
 ## How much it costs
 
