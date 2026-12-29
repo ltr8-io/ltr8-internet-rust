@@ -1822,9 +1822,9 @@ fn mailbox() -> Box<dyn Asks> {
         l,
         make,
         |v| {
-            MailboxFormat::STANDARD
+            widest_mailbox()
                 .read(text_of(v)?)
-                .map_err(|_| NO_OPTION_REFUSES)
+                .map_err(|_| WIDEST_REFUSES)
         },
         mailbox_json,
     );
@@ -2039,17 +2039,9 @@ fn reference(name: &'static str, grammar: IriGrammar) -> Box<dyn Asks> {
         |o| make_with(o, IriGrammar::Iri)
     };
     let value: fn(&Json) -> Result<Iri, &'static str> = if grammar == IriGrammar::Uri {
-        |v| {
-            IriFormat::new(IriGrammar::Uri)
-                .read(text_of(v)?)
-                .map_err(|_| NO_OPTION_REFUSES)
-        }
+        |v| widest_reference(IriGrammar::Uri, v)
     } else {
-        |v| {
-            IriFormat::STANDARD
-                .read(text_of(v)?)
-                .map_err(|_| NO_OPTION_REFUSES)
-        }
+        |v| widest_reference(IriGrammar::Iri, v)
     };
     let mut f = Format::new(name, l, make, value, iri_json);
     f.options_refusal = "BuildError";
@@ -2128,13 +2120,37 @@ fn template_json(v: &UriTemplate) -> Json {
     json!({"level": v.level(), "variables": variables})
 }
 
-/// Why a case's text gives no value, where the value of a text is the read of the format of no
-/// option. A wider format would read more, but the reader then asks `to_string`, which no option
-/// bounds, of a case of no option that the format refuses, and it cannot refuse.
-const NO_OPTION_REFUSES: &str = "a text that the format of no option refuses, whose value is the \
-                                 read of that format";
+/// Why a case's text gives no value: the value of a text is its read by the format of its type
+/// whose every option admits what it can, and no format of the type reads a text that one refuses.
+const WIDEST_REFUSES: &str = "a text that the widest format of its type refuses, which no format \
+                              of the type reads";
 
-/// The format that reads any template a case gives, for the parts of a value function.
+/// The mailbox format of the widest options, which reads the value of a case's text.
+fn widest_mailbox() -> MailboxFormat {
+    MailboxFormat::builder()
+        .allow_dot_atom_domain(true)
+        .allow_internationalized(true)
+        .max_length(8_192)
+        .build()
+        .expect("a format of the greatest length")
+}
+
+/// The value of a case's text, read by the reference format of the grammar and the widest
+/// options.
+fn widest_reference(grammar: IriGrammar, v: &Json) -> Result<Iri, &'static str> {
+    IriFormat::builder()
+        .grammar(grammar)
+        .max_length(65_536)
+        .allow_relative(true)
+        .allow_fragment(true)
+        .build()
+        .expect("a format of the greatest length")
+        .read(text_of(v)?)
+        .map_err(|_| WIDEST_REFUSES)
+}
+
+/// The format that reads any template a case gives, for the parts of a value function, and the
+/// value of a case's text: its default level is the highest.
 fn widest_template() -> UriTemplateFormat {
     UriTemplateFormat::builder()
         .max_length(65_536)
@@ -2182,9 +2198,9 @@ fn template() -> Box<dyn Asks> {
         l,
         make,
         |v| {
-            UriTemplateFormat::STANDARD
+            widest_template()
                 .read(text_of(v)?)
-                .map_err(|_| NO_OPTION_REFUSES)
+                .map_err(|_| WIDEST_REFUSES)
         },
         template_json,
     );
