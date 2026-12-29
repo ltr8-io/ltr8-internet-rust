@@ -296,6 +296,13 @@ asks each case of `writing-options.json` of an address or a network that two opt
 whose host bits are refused under an option, and `a_network_of_an_option_is_read_to_its_last_bit`
 asks the 10 cases added to `address-options.json` and `cidr-options.json` that this port's types
 hold. The other 11 added there are of `other_family_network`.
+`a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read` asks each case of a host
+and port that two options refuse, `a_length_refusal_carries_the_count_and_the_bound` holds the
+count, in code points, of a length refusal of a reference, a mailbox and a template, and
+`the_cases_the_hub_added_to_names_and_punycode_are_answered` asks the 16 cases added to
+`host-name-idna.json` and the 7 added to `punycode.json` that a `str` holds, one of 257 code points
+among them, which the suite writes as an array and so names under `lone_surrogates`. The other 4
+added to `punycode.json` hold a lone surrogate.
 
 ## How much it costs
 
@@ -326,7 +333,10 @@ names of one letter, and none of it is kept.
 and the U-label forms, and a template, a reference and a mailbox are the text and, for a template,
 four bytes for the place of each of its names. A test counts every allocation and its bytes
 (`tests/allocations.rs`): a read of a host name is one, a template `{a}{b}{a}` is four and the two
-that are kept hold 9 and 8 bytes. A refusal allocates nothing.
+that are kept hold 9 and 8 bytes. A refusal and a check allocate nothing, but for a label of a
+host name, a host or a mailbox's domain that holds a run of more than four combining marks that
+NFC's quick check leaves open: the normal form of ltr8-unicode-identifier judges it, and allocates
+for such a run.
 
 **Size.** `size_of`, from `examples/sizes.rs`: `HostName` 24 bytes, `Mailbox` 24, `UriTemplate`
 40, `Iri` 96, `Host` 32, `HostPort` 40, `Ipv4Network` 5, `Ipv6Network` 17. The compiled code,

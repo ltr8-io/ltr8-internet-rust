@@ -460,7 +460,9 @@ impl HostFormat {
         Some(value(HostParts::of(&read, text, &forms)))
     }
 
-    /// Whether [`read`](Self::read) reads the text. It makes no error and allocates nothing.
+    /// Whether [`read`](Self::read) reads the text. It makes no error and allocates nothing, but
+    /// for a label of a run of more than four combining marks that the quick check of NFC leaves
+    /// open: that check is ltr8-unicode-identifier's, which allocates for such a run.
     #[must_use]
     pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
         scan(text.as_ref(), &mut Forms::new()).is_ok()

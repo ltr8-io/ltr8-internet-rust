@@ -506,3 +506,148 @@ fn a_check_answers_as_the_read_and_allocates_nothing() {
     // The texts read and refused, which a change to the generator has to keep.
     assert_eq!(answered, [772_118, 27_882]);
 }
+
+/// Texts of the pieces that names, hosts and ports, mailboxes, references and templates are made
+/// of, of a combining mark among them, and of an octet of no character.
+fn named(random: &mut Random) -> Vec<u8> {
+    const PIECES: [&[u8]; 36] = [
+        b"a",
+        b"B",
+        b"z9",
+        b"-",
+        b".",
+        b".",
+        b"xn--bcher-kva",
+        b"xn--",
+        b"1",
+        b"255",
+        b":",
+        b":",
+        b"80",
+        b"[",
+        b"]",
+        b"::1",
+        b"@",
+        b"\"",
+        b"%41",
+        b"%",
+        b"/",
+        b"//",
+        b"?",
+        b"#",
+        b"{",
+        b"}",
+        b"+",
+        b",",
+        b"*",
+        b"http:",
+        b" ",
+        b"\xff",
+        "b\u{fc}cher".as_bytes(),
+        "\u{5d0}".as_bytes(),
+        "\u{301}".as_bytes(),
+        "\u{1f600}".as_bytes(),
+    ];
+    let mut text = Vec::new();
+    if random.below(2) == 0 {
+        text.extend_from_slice(
+            [b"http://".as_slice(), b"a@", b"[::1]:", b"example."][random.below(4)],
+        );
+    }
+    for _ in 0..random.below(16) {
+        text.extend_from_slice(PIECES[random.below(PIECES.len())]);
+    }
+    text
+}
+
+/// Each check of a name, a host, a host and port, a mailbox, a reference and a template answers
+/// as its read or its write does, over generated texts and the values read of them, and allocates
+/// nothing. The one exception is the check of NFC of a label that holds a run of more than four
+/// combining marks, which is the normal form of ltr8-unicode-identifier, and which allocates for
+/// such a run: the generator makes none.
+#[test]
+fn a_check_of_a_name_or_a_reference_answers_as_the_read_and_allocates_nothing() {
+    let ascii = HostNameFormat::builder().allow_idn(false).build().unwrap();
+    let ports = HostPortFormat::builder()
+        .allow_no_port(false)
+        .min_port(10)
+        .max_port(100)
+        .build()
+        .unwrap();
+    let mail = MailboxFormat::builder()
+        .allow_dot_atom_domain(true)
+        .allow_internationalized(true)
+        .max_length(12)
+        .build()
+        .unwrap();
+    let uri = IriFormat::new(IriGrammar::Uri);
+    let http = IriFormat::builder()
+        .schemes(&["http"])
+        .allow_relative(false)
+        .allow_fragment(false)
+        .max_length(20)
+        .build()
+        .unwrap();
+    let level = UriTemplateFormat::builder()
+        .max_level(2)
+        .max_length(12)
+        .build()
+        .unwrap();
+    let wide_mail = MailboxFormat::builder()
+        .allow_dot_atom_domain(true)
+        .allow_internationalized(true)
+        .build()
+        .unwrap();
+    let mut random = Random(0x9E37_79B9_7F4A_7C15);
+    let mut answered = [0usize; 2];
+    for _ in 0..100_000 {
+        let text = named(&mut random);
+        let marks = "\u{301}".repeat(5);
+        if text.windows(10).any(|run| run == marks.as_bytes()) {
+            continue;
+        }
+        let text = text.as_slice();
+        macro_rules! checked {
+            ($wide:expr, $($format:expr),+) => {$(
+                let read = $format.read(text);
+                let (valid, count) = counted(|| $format.is_valid(text));
+                assert_eq!((valid, count), (read.is_ok(), (0, 0, 0)), "{text:?}");
+                let (_, count) = counted(|| $format.try_read_str(text));
+                assert_eq!(count, (0, 0, 0), "{text:?}");
+                if read.is_err() {
+                    let (_, count) = counted(|| $format.try_read(text));
+                    assert_eq!(count, (0, 0, 0), "{text:?}");
+                }
+                if let Ok(given) = core::str::from_utf8(text) {
+                    let (writable, count) = counted(|| $format.is_writable_str(given));
+                    assert_eq!((writable, count), (read.is_ok(), (0, 0, 0)), "{text:?}");
+                }
+                if let Ok(value) = $wide.read(text) {
+                    let (writable, count) = counted(|| $format.is_writable(&value));
+                    assert_eq!((writable, count.0 + count.1), (read.is_ok(), 0), "{text:?}");
+                }
+                answered[usize::from(read.is_ok())] += 1;
+            )+};
+        }
+        checked!(HostNameFormat::STANDARD, HostNameFormat::STANDARD, ascii);
+        checked!(HostFormat::STANDARD, HostFormat::STANDARD);
+        checked!(HostPortFormat::STANDARD, HostPortFormat::STANDARD, ports);
+        checked!(wide_mail, MailboxFormat::STANDARD, mail);
+        checked!(IriFormat::STANDARD, IriFormat::STANDARD, uri, http);
+        checked!(
+            UriTemplateFormat::STANDARD,
+            UriTemplateFormat::STANDARD,
+            level
+        );
+    }
+    // The texts read and refused, which a change to the generator has to keep.
+    assert_eq!(answered, [1_099_370, 100_630]);
+    // A run of four combining marks is judged in the room the normal form keeps on the stack.
+    for text in [
+        "a\u{301}\u{301}\u{301}\u{301}.example",
+        "\u{5d0}\u{5b0}\u{5b0}\u{5b0}\u{5b0}",
+    ] {
+        let (_, count) = counted(|| HostNameFormat::STANDARD.is_valid(text));
+        assert_eq!(count, (0, 0, 0), "{text:?}");
+    }
+}

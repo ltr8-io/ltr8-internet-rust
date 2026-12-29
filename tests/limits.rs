@@ -565,3 +565,160 @@ fn a_refusal_of_a_length_carries_its_bound() {
         "more than 256 code points of Punycode, at byte 0"
     );
 }
+
+/// The hub's cases added at version 3 of `host-name-idna.json` and `punycode.json` that a Rust
+/// `str` holds: the contexts of U+00B7, U+200C, U+200D, U+0375 and U+30FB, the Bidi rule of a
+/// label of a letter of no direction, an A-label whose Punycode overflows, and the Punycode of two
+/// characters whose deltas damp. The hub counts an index in code points and this port in bytes, so
+/// each index is the hub's figure, turned to the byte that code point starts at.
+#[test]
+fn the_cases_the_hub_added_to_names_and_punycode_are_answered() {
+    let at = |text: &str, code_points: usize| {
+        text.char_indices()
+            .nth(code_points)
+            .map_or(text.len(), |(index, _)| index)
+    };
+    for (id, text, refused) in [
+        (
+            "host-name-idna.name.92",
+            "\u{5d0}a\u{5d0}.example",
+            Some(("BIDI_RULE", 0)),
+        ),
+        (
+            "host-name-idna.name.93",
+            "\u{5d0}\u{2b9}.example",
+            Some(("BIDI_RULE", 0)),
+        ),
+        (
+            "host-name-idna.u00b7.4",
+            "l\u{b7}.example",
+            Some(("CHARACTER_NOT_PERMITTED", 1)),
+        ),
+        (
+            "host-name-idna.u00b7.5",
+            "example.l\u{b7}",
+            Some(("CHARACTER_NOT_PERMITTED", 9)),
+        ),
+        (
+            "host-name-idna.context-j-right.7",
+            "\u{628}\u{200d}\u{628}.example",
+            Some(("CHARACTER_NOT_PERMITTED", 1)),
+        ),
+        (
+            "host-name-idna.context-j-right.8",
+            "\u{a872}\u{200c}\u{a872}.example",
+            Some(("CHARACTER_NOT_PERMITTED", 1)),
+        ),
+        (
+            "host-name-idna.context-properties.1",
+            "\u{3007}\u{30fb}.example",
+            None,
+        ),
+        (
+            "host-name-idna.context-properties.2",
+            "\u{309d}\u{30fb}.example",
+            None,
+        ),
+        (
+            "host-name-idna.context-properties.3",
+            "\u{30fd}\u{30fb}.example",
+            None,
+        ),
+        (
+            "host-name-idna.context-properties.4",
+            "\u{30fb}\u{3400}.example",
+            None,
+        ),
+        (
+            "host-name-idna.context-properties.5",
+            "\u{375}\u{1d26}.example",
+            None,
+        ),
+        (
+            "host-name-idna.context-properties.6",
+            "\u{375}\u{375}.example",
+            Some(("CHARACTER_NOT_PERMITTED", 1)),
+        ),
+        (
+            "host-name-idna.context-properties.7",
+            "\u{647}\u{200c}\u{627}.example",
+            None,
+        ),
+        (
+            "host-name-idna.context-properties.8",
+            "\u{30fb}\u{30fb}2\u{0}\u{3007}=1z.example",
+            Some(("CHARACTER_NOT_PERMITTED", 3)),
+        ),
+        (
+            "host-name-idna.a-label-overflow.1",
+            "xn--99999999999999999999999999a.example",
+            Some(("NOT_AN_A_LABEL", 0)),
+        ),
+        (
+            "host-name-idna.a-label-overflow.2",
+            "a.xn--a-99999999999999999999999999a",
+            Some(("NOT_AN_A_LABEL", 2)),
+        ),
+    ] {
+        let read = HostNameFormat::STANDARD.read(text);
+        match refused {
+            None => {
+                let mut written = String::new();
+                HostNameFormat::STANDARD
+                    .write(&mut written, &read.unwrap())
+                    .unwrap();
+                assert_eq!(written, text, "{id}");
+            }
+            Some((reason, index)) => {
+                let Err(HostNameParserError::Syntax {
+                    reason: said,
+                    index: place,
+                    ..
+                }) = read
+                else {
+                    panic!("{id}: {read:?}");
+                };
+                assert_eq!(
+                    (said.code(), place),
+                    (reason, Some(at(text, index))),
+                    "{id}"
+                );
+            }
+        }
+    }
+    for (id, text, reason) in [
+        (
+            "punycode.text.43",
+            "99999999999999999999999999a",
+            "OVERFLOW",
+        ),
+        ("punycode.text.44", "\u{80}-a", "NOT_BASIC"),
+    ] {
+        let Err(PunycodeError::Syntax {
+            reason: said,
+            index,
+            ..
+        }) = decode_punycode(text)
+        else {
+            panic!("{id}");
+        };
+        assert_eq!((said.code(), index), (reason, Some(0)), "{id}");
+    }
+    for (id, text, written) in [
+        ("punycode.value.12", "\u{4a61}\u{a163}", "npp243s"),
+        ("punycode.value.13", "\u{9a78}\u{526d}", "ier496o"),
+    ] {
+        assert_eq!(encode_punycode(text).as_deref(), Ok(written), "{id}");
+        assert_eq!(decode_punycode(written).as_deref(), Ok(text), "{id}");
+    }
+    // punycode.value.17: 257 code points are past the limit before any is encoded.
+    assert!(matches!(
+        encode_punycode(&"a".repeat(257)),
+        Err(PunycodeError::Limit {
+            limit: PunycodeLimit::TooLong,
+            bound: 256,
+            index: None,
+            ..
+        })
+    ));
+}

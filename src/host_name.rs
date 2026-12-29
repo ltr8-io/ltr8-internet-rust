@@ -111,7 +111,7 @@ const LABEL_MAX: usize = 63;
 const UNICODE_MAX: usize = 4 * NAME_MAX;
 
 /// The two forms of a name, built on the stack as its labels are read, so that a name that is
-/// kept is made in one allocation and one that is only asked about in none.
+/// kept is made in one allocation and one that is only asked about in none of its own.
 pub(crate) struct Forms {
     ascii: [u8; NAME_MAX],
     unicode: [u8; UNICODE_MAX],
@@ -606,7 +606,9 @@ impl HostNameFormat {
         Some(value(judged_str(text), forms.internationalized))
     }
 
-    /// Whether [`read`](Self::read) reads the text. It makes no error and allocates nothing.
+    /// Whether [`read`](Self::read) reads the text. It makes no error and allocates nothing, but
+    /// for a label of a run of more than four combining marks that the quick check of NFC leaves
+    /// open: that check is ltr8-unicode-identifier's, which allocates for such a run.
     #[must_use]
     pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
         self.judge(text.as_ref(), &mut Forms::new()).is_ok()

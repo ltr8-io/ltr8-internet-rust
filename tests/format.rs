@@ -2190,3 +2190,233 @@ fn a_network_of_an_option_is_read_to_its_last_bit() {
         }
     }
 }
+
+/// A write of a host and port judges the options in the read's order: `allow_idn`,
+/// `allow_no_port`, `min_port` and then `max_port`. Each is a case of the hub's
+/// `writing-options.json` whose value two options or more refuse; each writes nothing, by value
+/// and by parts, and answers as the read of the value's text.
+#[test]
+fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
+    type Case<'a> = (
+        &'a str,
+        Option<bool>,
+        Option<bool>,
+        Option<u16>,
+        Option<u16>,
+        &'a str,
+        &'a str,
+    );
+    let cases: &[Case] = &[
+        (
+            "writing-options.host-port.31",
+            None,
+            None,
+            Some(80),
+            Some(80),
+            "example.com:79",
+            "Bound { constraint: MinPort, bound: 80 }",
+        ),
+        (
+            "writing-options.host-port.33",
+            None,
+            None,
+            Some(80),
+            Some(80),
+            "example.com:81",
+            "Bound { constraint: MaxPort, bound: 80 }",
+        ),
+        (
+            "writing-options.host-port.43",
+            None,
+            None,
+            Some(1024),
+            Some(8080),
+            "example.com:80",
+            "Bound { constraint: MinPort, bound: 1024 }",
+        ),
+        (
+            "writing-options.host-port.46",
+            None,
+            None,
+            Some(1024),
+            Some(8080),
+            "example.com:9000",
+            "Bound { constraint: MaxPort, bound: 8080 }",
+        ),
+        (
+            "writing-options.host-port.47",
+            None,
+            None,
+            Some(1024),
+            Some(8080),
+            "192.0.2.1:1023",
+            "Bound { constraint: MinPort, bound: 1024 }",
+        ),
+        (
+            "writing-options.host-port.48",
+            None,
+            None,
+            Some(1024),
+            Some(8080),
+            "192.0.2.1:8081",
+            "Bound { constraint: MaxPort, bound: 8080 }",
+        ),
+        (
+            "writing-options.host-port.49",
+            None,
+            None,
+            Some(1024),
+            Some(8080),
+            "[2001:db8::1]:1023",
+            "Bound { constraint: MinPort, bound: 1024 }",
+        ),
+        (
+            "writing-options.host-port.51",
+            Some(false),
+            Some(false),
+            None,
+            None,
+            "b\u{fc}cher.example",
+            "Constraint { constraint: AllowIdn",
+        ),
+        (
+            "writing-options.host-port.52",
+            Some(false),
+            Some(false),
+            None,
+            None,
+            "example.com",
+            "Constraint { constraint: AllowNoPort",
+        ),
+        (
+            "writing-options.host-port.53",
+            Some(false),
+            Some(false),
+            None,
+            None,
+            "b\u{fc}cher.example:80",
+            "Constraint { constraint: AllowIdn",
+        ),
+        (
+            "writing-options.host-port.54",
+            Some(false),
+            None,
+            Some(1024),
+            None,
+            "b\u{fc}cher.example:80",
+            "Constraint { constraint: AllowIdn",
+        ),
+        (
+            "writing-options.host-port.55",
+            Some(false),
+            None,
+            Some(1024),
+            None,
+            "example.com:80",
+            "Bound { constraint: MinPort, bound: 1024 }",
+        ),
+        (
+            "writing-options.host-port.56",
+            Some(false),
+            None,
+            Some(1024),
+            None,
+            "b\u{fc}cher.example",
+            "Constraint { constraint: AllowIdn",
+        ),
+        (
+            "writing-options.host-port.57",
+            None,
+            Some(false),
+            None,
+            Some(1023),
+            "example.com",
+            "Constraint { constraint: AllowNoPort",
+        ),
+        (
+            "writing-options.host-port.58",
+            None,
+            Some(false),
+            None,
+            Some(1023),
+            "example.com:1024",
+            "Bound { constraint: MaxPort, bound: 1023 }",
+        ),
+        (
+            "writing-options.host-port.60",
+            Some(false),
+            Some(false),
+            Some(1024),
+            Some(8080),
+            "b\u{fc}cher.example",
+            "Constraint { constraint: AllowIdn",
+        ),
+        (
+            "writing-options.host-port.61",
+            Some(false),
+            Some(false),
+            Some(1024),
+            Some(8080),
+            "example.com",
+            "Constraint { constraint: AllowNoPort",
+        ),
+        (
+            "writing-options.host-port.62",
+            Some(false),
+            Some(false),
+            Some(1024),
+            Some(8080),
+            "example.com:80",
+            "Bound { constraint: MinPort, bound: 1024 }",
+        ),
+        (
+            "writing-options.host-port.63",
+            Some(false),
+            Some(false),
+            Some(1024),
+            Some(8080),
+            "example.com:9000",
+            "Bound { constraint: MaxPort, bound: 8080 }",
+        ),
+        (
+            "writing-options.host-port.65",
+            Some(false),
+            Some(false),
+            Some(1024),
+            Some(8080),
+            "b\u{fc}cher.example:9000",
+            "Constraint { constraint: AllowIdn",
+        ),
+    ];
+    for &(id, idn, no_port, min, max, text, error) in cases {
+        let mut builder = HostPortFormat::builder();
+        if let Some(idn) = idn {
+            builder = builder.allow_idn(idn);
+        }
+        if let Some(no_port) = no_port {
+            builder = builder.allow_no_port(no_port);
+        }
+        if let Some(min) = min {
+            builder = builder.min_port(min);
+        }
+        if let Some(max) = max {
+            builder = builder.max_port(max);
+        }
+        let format = builder.build().unwrap();
+        let value = HostPortFormat::STANDARD.read(text).unwrap();
+        let mut sink = String::from("kept");
+        let wrote = format.write(&mut sink, &value).unwrap_err();
+        assert!(format!("{wrote:?}").starts_with(error), "{id}: {wrote:?}");
+        let parts = parts_of(value.host());
+        assert_eq!(
+            format.write_parts(&mut sink, parts, value.port()),
+            Err(wrote),
+            "{id}"
+        );
+        assert_eq!(format.write_str(&mut sink, text), Err(wrote), "{id}");
+        assert_eq!(format.read(text).map(|_| ()), Err(wrote), "{id}");
+        assert!(!format.is_writable(&value), "{id}");
+        assert!(!format.is_writable_parts(parts, value.port()), "{id}");
+        assert_eq!(sink, "kept", "{id}");
+    }
+}

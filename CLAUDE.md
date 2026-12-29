@@ -159,8 +159,10 @@ Each is easy to break silently; the test that holds it is named.
   (`tests/limits.rs`, five tests, each at its size and one more, with characters of two, three and
   four octets and the subparts `E2 82` and `F0 9F 98`).
 - **A read of a host name keeps one allocation, of exactly the size it keeps**, and a template, a
-  reference and a mailbox the text and nothing more; a refusal and `is_valid` allocate nothing
-  (`tests/allocations.rs`, which counts allocations and bytes exactly).
+  reference and a mailbox the text and nothing more; a refusal and each check allocate nothing
+  (`tests/allocations.rs`, which counts allocations and bytes exactly), but for a label of a run of
+  more than four combining marks that NFC's quick check leaves open, whose check is
+  ltr8-unicode-identifier's and allocates.
 - **A refusal holds nothing of the text**: each message and each `Debug` is compared whole
   (`a_refusal_shows_nothing_of_the_text`, `a_refusal_says_its_reason_and_its_place`,
   `every_reason_and_every_option_has_a_name_of_its_own`).
