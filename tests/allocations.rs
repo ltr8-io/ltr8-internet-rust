@@ -6,6 +6,8 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
+use unicode_normalization::{IsNormalized, is_nfc_quick};
+
 use ltr8_internet::{
     EuiFormat, HostFormat, HostNameFormat, HostParts, HostPortFormat, Ipv4AddressFormat,
     Ipv4Network, Ipv4NetworkFormat, Ipv6AddressFormat, Ipv6Network, Ipv6NetworkFormat, IriFormat,
@@ -560,11 +562,11 @@ fn named(random: &mut Random) -> Vec<u8> {
     text
 }
 
-/// Each check of a name, a host, a host and port, a mailbox, a reference and a template answers
-/// as its read or its write does, over generated texts and the values read of them, and allocates
-/// nothing. The one exception is a run of combining marks that
-/// `a_run_of_combining_marks_is_the_one_allocation_of_a_check` names: the generator makes no run
-/// of four U+0301, and no letter of its pieces that decomposes stands before a mark.
+/// Each check of a name, a host, a host and port, a mailbox, a reference and a template answers as
+/// its read or its write does, over generated texts and the values read of them, and allocates
+/// nothing. A text of a label that NFC's quick check leaves open is not asked: what such a label
+/// takes of the heap is not promised, as
+/// `a_run_of_combining_marks_is_the_one_allocation_of_a_check` says.
 #[test]
 fn a_check_of_a_name_or_a_reference_answers_as_the_read_and_allocates_nothing() {
     let ascii = HostNameFormat::builder().allow_idn(false).build().unwrap();
@@ -602,8 +604,7 @@ fn a_check_of_a_name_or_a_reference_answers_as_the_read_and_allocates_nothing() 
     let mut answered = [0usize; 2];
     for _ in 0..100_000 {
         let text = named(&mut random);
-        let marks = "\u{301}".repeat(4);
-        if text.windows(8).any(|run| run == marks.as_bytes()) {
+        if !settled(&text) {
             continue;
         }
         let text = text.as_slice();
@@ -641,91 +642,185 @@ fn a_check_of_a_name_or_a_reference_answers_as_the_read_and_allocates_nothing() 
         );
     }
     // The texts read and refused, which a change to the generator has to keep.
-    assert_eq!(answered, [1_099_370, 100_630]);
+    assert_eq!(answered, [894_250, 92_654]);
 }
 
-/// The one allocation of a check, a quiet read or a refusal: a label that NFC's quick check leaves
-/// open, as one holding U+0301 is, and that holds a run of combining marks, counted after
-/// canonical decomposition, of four or more before another character of the label, or of five or
-/// more at its end. The NFC check is the released ltr8-unicode-identifier's, which allocates for
-/// such a run; when it stops, this test fails, and the exception is taken out of the documents.
-/// Each case that allocates stands beside one that does not.
+/// Whether NFC's quick check settles each label of a text, as Yes or as No, asked of the quick
+/// check of `unicode-normalization`, which ltr8-unicode-identifier brings. A label is a run of the
+/// text between octets of ASCII that are no letter, digit or hyphen, or of no character; an A-label
+/// is asked of what its Punycode decodes to.
+fn settled(text: &[u8]) -> bool {
+    text.split(|&octet| octet < 0x80 && !octet.is_ascii_alphanumeric() && octet != b'-')
+        .all(|label| {
+            let label = String::from_utf8_lossy(label);
+            let decoded = match label.get(..4) {
+                Some(prefix) if prefix.eq_ignore_ascii_case("xn--") => {
+                    decode_punycode(&label[4..]).unwrap_or_default()
+                }
+                _ => label.into_owned(),
+            };
+            is_nfc_quick(decoded.chars()) != IsNormalized::Maybe
+        })
+}
+
+/// A name of labels weighted to what NFC's check holds on its stack: combining marks that the
+/// quick check settles and that it leaves open, characters that decompose to two, three and four,
+/// Hangul jamo and syllables, and letters; and an A-label of such a label at times.
+fn marked(random: &mut Random) -> String {
+    const PIECES: [&str; 30] = [
+        "a", "q", "x", "-", "1", "\u{301}", "\u{300}", "\u{316}", "\u{327}", "\u{345}", "\u{308}",
+        "\u{5b0}", "\u{94d}", "\u{340}", "\u{e9}", "\u{1e17}", "\u{1f82}", "\u{1f80}", "\u{1d5}",
+        "\u{390}", "\u{fb2c}", "\u{1100}", "\u{1161}", "\u{11a8}", "\u{ac00}", "\u{ac01}",
+        "\u{5d0}", "\u{915}", "\u{df}", "\u{3007}",
+    ];
+    let labels = 1 + random.below(3);
+    let mut name = String::new();
+    for at in 0..labels {
+        if at > 0 {
+            name.push('.');
+        }
+        let mut label: String = (0..1 + random.below(7))
+            .map(|_| PIECES[random.below(PIECES.len())])
+            .collect();
+        if random.below(5) == 0 && !label.is_ascii() {
+            if let Ok(punycode) = encode_punycode(&label) {
+                label = format!("xn--{punycode}");
+            }
+        }
+        name.push_str(&label);
+    }
+    name
+}
+
+/// The guarantee: a check, a quiet read and a refusal of a name each of whose labels NFC's quick
+/// check settles take nothing from the heap, in every call that judges a text as a host name, over
+/// 300,000 generated names, of which more than 100,000 are settled. A label that the quick check
+/// leaves open may take the heap, since the NFC check of the released ltr8-unicode-identifier keeps
+/// four characters on its stack; the examples that do, each beside one that does not, are those of
+/// `HostNameFormat`'s doc. The exact condition is that crate's and is not promised, so the examples
+/// are asked and not a rule of them.
 #[test]
 fn a_run_of_combining_marks_is_the_one_allocation_of_a_check() {
-    let marks = |mark: &str, count| mark.repeat(count);
-    let cases = [
-        (
-            "four U+0301 before a letter",
-            format!("x{}y", marks("\u{301}", 4)),
-            true,
-        ),
-        (
-            "three U+0301 before a letter",
-            format!("x{}y", marks("\u{301}", 3)),
-            false,
-        ),
-        (
-            "five U+0301 at the label's end",
-            format!("x{}", marks("\u{301}", 5)),
-            true,
-        ),
-        (
-            "four U+0301 at the label's end",
-            format!("x{}", marks("\u{301}", 4)),
-            false,
-        ),
-        (
-            "U+1E17 and two U+0301 before a letter",
-            format!("\u{1e17}{}y", marks("\u{301}", 2)),
-            true,
-        ),
-        (
-            "U+1E17 and one U+0301 before a letter",
-            format!("\u{1e17}{}y", marks("\u{301}", 1)),
-            false,
-        ),
-        (
-            "four U+0316 in a label of U+0301",
-            format!("x{}y\u{301}", marks("\u{316}", 4)),
-            true,
-        ),
-        (
-            "six U+0316, which the quick check settles",
-            format!("x{}y", marks("\u{316}", 6)),
-            false,
-        ),
-    ];
     let mail = MailboxFormat::builder()
         .allow_internationalized(true)
         .build()
         .unwrap();
-    for (name, label, allocates) in cases {
-        let name_text = format!("{label}.example");
-        let mailbox = format!("a@{name_text}");
-        let calls: [(&str, &dyn Fn()); 5] = [
-            ("a host name's is_valid", &|| {
-                let _ = HostNameFormat::STANDARD.is_valid(name_text.as_str());
-            }),
-            ("a host name's try_read_str", &|| {
-                let _ = HostNameFormat::STANDARD.try_read_str(name_text.as_str());
-            }),
-            ("a host's is_valid", &|| {
-                let _ = HostFormat::STANDARD.is_valid(name_text.as_str());
-            }),
-            ("a host and port's is_writable_parts", &|| {
-                let parts = HostParts::Name {
-                    text: &name_text,
-                    idn: true,
-                };
-                let _ = HostPortFormat::STANDARD.is_writable_parts(parts, Some(80));
-            }),
-            ("a mailbox's is_valid", &|| {
-                let _ = mail.is_valid(mailbox.as_str());
-            }),
+    let ascii = HostNameFormat::builder().allow_idn(false).build().unwrap();
+    let calls = |name: &str, idn: bool| -> Vec<(&'static str, usize)> {
+        let with_port = format!("{name}:80");
+        let mailbox = format!("a@{name}");
+        let parts = HostParts::Name { text: name, idn };
+        let mut sink = String::with_capacity(2 * name.len() + 16);
+        let mut asked = vec![
+            (
+                "a host name's is_valid",
+                counted(|| HostNameFormat::STANDARD.is_valid(name)).1,
+            ),
+            (
+                "a host name's try_read_str",
+                counted(|| HostNameFormat::STANDARD.try_read_str(name).is_some()).1,
+            ),
+            (
+                "a host name's is_writable_str",
+                counted(|| HostNameFormat::STANDARD.is_writable_str(name)).1,
+            ),
+            (
+                "an ASCII host name's is_valid",
+                counted(|| ascii.is_valid(name)).1,
+            ),
+            (
+                "a host's is_valid",
+                counted(|| HostFormat::STANDARD.is_valid(name)).1,
+            ),
+            (
+                "a host's is_writable_parts",
+                counted(|| HostFormat::STANDARD.is_writable_parts(parts)).1,
+            ),
+            (
+                "a host and port's is_valid",
+                counted(|| HostPortFormat::STANDARD.is_valid(with_port.as_str())).1,
+            ),
+            (
+                "a host and port's is_writable_parts",
+                counted(|| HostPortFormat::STANDARD.is_writable_parts(parts, Some(80))).1,
+            ),
+            (
+                "a host and port's write_parts",
+                counted(|| {
+                    HostPortFormat::STANDARD
+                        .write_parts(&mut sink, parts, Some(80))
+                        .is_ok()
+                })
+                .1,
+            ),
+            (
+                "a mailbox's is_valid",
+                counted(|| mail.is_valid(mailbox.as_str())).1,
+            ),
         ];
-        for (call, run) in calls {
-            let (_, count) = counted(run);
-            assert_eq!(count.0 + count.1 > 0, allocates, "{name}, {call}");
+        if !HostNameFormat::STANDARD.is_valid(name) {
+            asked.push((
+                "a host name's refused read",
+                counted(|| HostNameFormat::STANDARD.read(name).is_err()).1,
+            ));
+            asked.push((
+                "a host name's refused try_read",
+                counted(|| HostNameFormat::STANDARD.try_read(name).is_none()).1,
+            ));
+            sink.clear();
+            asked.push((
+                "a host name's refused write_str",
+                counted(|| HostNameFormat::STANDARD.write_str(&mut sink, name).is_err()).1,
+            ));
         }
+        asked
+            .into_iter()
+            .map(|(call, count)| (call, count.0 + count.1))
+            .collect()
+    };
+    let mut random = Random(0xD1B5_4A32_D192_ED03);
+    let mut asked = [0usize; 2];
+    for _ in 0..300_000 {
+        let name = marked(&mut random);
+        if !settled(name.as_bytes()) {
+            asked[1] += 1;
+            continue;
+        }
+        asked[0] += 1;
+        for (call, count) in calls(&name, !name.is_ascii() || name.contains("xn--")) {
+            assert_eq!(count, 0, "{name:?}, {call}");
+        }
+    }
+    // The names settled and left open, which a change to the generator has to keep.
+    assert_eq!(asked, [117_140, 182_860]);
+    // Each example that takes the heap, beside one that does not.
+    for (example, label, allocates) in [
+        (
+            "U+1F82, U+1F82 and U+1161",
+            "\u{1f82}\u{1f82}\u{1161}",
+            true,
+        ),
+        ("U+1F82 and U+1161", "\u{1f82}\u{1161}", false),
+        ("q, U+0301 and U+1F82", "q\u{301}\u{1f82}", true),
+        ("q, U+0301 and U+1F80", "q\u{301}\u{1f80}", false),
+        (
+            "U+00E9, three U+0301 and a",
+            "\u{e9}\u{301}\u{301}\u{301}a",
+            true,
+        ),
+        ("U+00E9, two U+0301 and a", "\u{e9}\u{301}\u{301}a", false),
+        (
+            "x, four U+0301 and y",
+            "x\u{301}\u{301}\u{301}\u{301}y",
+            true,
+        ),
+        ("x, three U+0301 and y", "x\u{301}\u{301}\u{301}y", false),
+        ("U+1E17, two U+0301 and y", "\u{1e17}\u{301}\u{301}y", true),
+        ("U+1E17, one U+0301 and y", "\u{1e17}\u{301}y", false),
+    ] {
+        assert!(!settled(label.as_bytes()), "{example}");
+        let name = format!("{label}.example");
+        let (_, count) = counted(|| HostNameFormat::STANDARD.is_valid(name.as_str()));
+        assert_eq!(count.0 + count.1 > 0, allocates, "{example}");
     }
 }

@@ -15,6 +15,7 @@ dependencies = [
  "ltr8-unicode-identifier",
  "ltr8-unicode-units",
  "serde_json",
+ "unicode-normalization",
 ]
 
 [[package]]

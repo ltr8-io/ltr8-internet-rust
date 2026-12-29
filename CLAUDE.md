@@ -160,11 +160,12 @@ Each is easy to break silently; the test that holds it is named.
   four octets and the subparts `E2 82` and `F0 9F 98`).
 - **A read of a host name keeps one allocation, of exactly the size it keeps**, and a template, a
   reference and a mailbox the text and nothing more; a refusal and each check allocate nothing
-  (`tests/allocations.rs`, which counts allocations and bytes exactly). The one exception is a
-  label that NFC's quick check leaves open and that holds a run of combining marks, counted after
-  canonical decomposition, of four or more before another character of the label, or of five or
-  more at its end: every call that judges a text as a host name allocates for it, since the NFC
-  check of the released ltr8-unicode-identifier does. It goes when that check stops allocating.
+  (`tests/allocations.rs`, which counts allocations and bytes exactly). Of a host name, that is
+  promised for a name whose labels NFC's quick check settles, Yes or No; a label it leaves open may
+  take the heap, since the NFC check of the released ltr8-unicode-identifier keeps four characters
+  on the stack. The exact condition is that crate's and is not promised: `HostNameFormat`'s doc,
+  Allocation, gives examples, and `a_run_of_combining_marks_is_the_one_allocation_of_a_check` holds
+  the promise over generated names.
 - **A refusal holds nothing of the text**: each message and each `Debug` is compared whole
   (`a_refusal_shows_nothing_of_the_text`, `a_refusal_says_its_reason_and_its_place`,
   `every_reason_and_every_option_has_a_name_of_its_own`).

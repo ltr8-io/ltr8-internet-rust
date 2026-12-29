@@ -111,8 +111,8 @@ const LABEL_MAX: usize = 63;
 const UNICODE_MAX: usize = 4 * NAME_MAX;
 
 /// The two forms of a name, built on the stack as its labels are read, so that a name that is
-/// kept is made in one allocation and one that is only asked about in none, but for the run of
-/// combining marks that [`HostNameFormat`] names under Allocation.
+/// kept is made in one allocation and one that is only asked about in none, of a name whose
+/// labels NFC's quick check settles, as [`HostNameFormat`] says under Allocation.
 pub(crate) struct Forms {
     ascii: [u8; NAME_MAX],
     unicode: [u8; UNICODE_MAX],
@@ -466,17 +466,22 @@ enum Judged {
 ///
 /// # Allocation
 ///
-/// A check, a quiet read and a refusal allocate nothing, and a read the name it keeps, with one
-/// exception. A label that NFC's quick check leaves open, as one holding U+0301 is, and that holds
-/// a run of combining marks, counted after canonical decomposition, of four or more before another
-/// character of the label, or of five or more at its end, allocates in every call that judges a
-/// text as a host name: `x` and four U+0301 before `y`, or U+1E17 and two U+0301 before `y`, where
-/// `x` and four U+0301 at the label's end allocate nothing. The calls are each read, quiet read,
-/// check and write of a text of this format, of [`HostFormat`](crate::HostFormat) and of
+/// A check, a quiet read and a refusal take nothing from the heap, and a read takes only the name
+/// it keeps, for a name each of whose labels NFC's quick check settles, as Yes or as No: every
+/// label of ASCII that is no A-label, every label none of whose characters the quick check leaves
+/// open, and an A-label whose Punycode decodes to such a label. The calls are each read, quiet
+/// read, check and write of a text of this format, of [`HostFormat`](crate::HostFormat) and of
 /// [`HostPortFormat`](crate::HostPortFormat), their `write_parts` and `is_writable_parts`, and
-/// those of a [`MailboxFormat`](crate::MailboxFormat) whose domain is internationalized. The cause
-/// is the NFC check of the released ltr8-unicode-identifier, which allocates for such a run, and
-/// the exception goes when that check stops allocating.
+/// those of a [`MailboxFormat`](crate::MailboxFormat) whose domain is internationalized.
+///
+/// A label that the quick check leaves open, Maybe, may take the heap in those calls. The NFC check
+/// of the released ltr8-unicode-identifier, which this library calls, keeps four characters on the
+/// stack, and takes the heap where the decomposition it holds needs more. U+1F82, U+1F82 and U+1161
+/// take it, and U+1F82 and U+1161 do not; `q`, U+0301 and U+1F82 take it, and `q`, U+0301 and
+/// U+1F80 do not; U+00E9, three U+0301 and `a` take it, and U+00E9, two U+0301 and `a` do not; `x`,
+/// four U+0301 and `y` take it, and `x`, three U+0301 and `y` do not; U+1E17, two U+0301 and `y`
+/// take it, and U+1E17, one U+0301 and `y` do not. The exact condition is that crate's, and is not
+/// promised. It goes when that crate's check stops taking the heap.
 ///
 /// ```
 /// use ltr8_internet::{HostNameConstraint, HostNameFormat, HostNameParserError};
@@ -621,8 +626,8 @@ impl HostNameFormat {
         Some(value(judged_str(text), forms.internationalized))
     }
 
-    /// Whether [`read`](Self::read) reads the text. It makes no error, and allocates nothing but
-    /// for the run of combining marks that the format names under Allocation.
+    /// Whether [`read`](Self::read) reads the text. It makes no error, and allocates nothing for a
+    /// name whose labels NFC's quick check settles, as the format says under Allocation.
     #[must_use]
     pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
         self.judge(text.as_ref(), &mut Forms::new()).is_ok()
