@@ -108,7 +108,8 @@ const LABEL_MAX: usize = 63;
 const UNICODE_MAX: usize = 4 * NAME_MAX;
 
 /// The two forms of a name, built on the stack as its labels are read, so that a name that is
-/// kept is made in one allocation and one that is only asked about in none.
+/// kept is made in one allocation and one that is only asked about in none, but for the run of
+/// combining marks that the README names under Kept memory.
 pub(crate) struct Forms {
     ascii: [u8; NAME_MAX],
     unicode: [u8; UNICODE_MAX],

@@ -4,16 +4,19 @@
 //!
 //! A text is anything that gives its bytes, a `str` or octets that may be no UTF-8, and an index
 //! counts bytes. Every read judges every octet itself and refuses with a reason and an index, or
-//! with the option that a parser's options break.
+//! with the option that a parser's or a format's options break. A format, of an address, a network
+//! or an EUI, writes too: into a [`String`](alloc::string::String) or a
+//! [`Vec<u8>`](alloc::vec::Vec), what its read would read, and refuses what its read refuses.
 //!
 //! The crate is `#![no_std]` and needs `alloc`, as ltr8-unicode-units does, which counts a text's
 //! length in code points. A host name is judged by ltr8-unicode-identifier's tables of Unicode, and
 //! the crate carries none of its own.
 //!
 //! ```
-//! use ltr8_internet::{HostName, parse_ipv6};
+//! use ltr8_internet::{HostName, Ipv6AddressFormat};
 //!
-//! assert_eq!(parse_ipv6("2001:DB8::1")?.to_string(), "2001:db8::1");
+//! let address = Ipv6AddressFormat::STANDARD.read("2001:DB8::1")?;
+//! assert_eq!(address.to_string(), "2001:db8::1");
 //! assert_eq!(HostName::parse("B\u{fc}cher.example")?.ascii(), "xn--bcher-kva.example");
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
@@ -37,18 +40,16 @@ mod iri;
 mod mailbox;
 mod network;
 mod punycode;
+mod sink;
 mod template;
 mod text;
 
 pub use address::{
-    AddressConstraint, AddressParserError, AddressReason, Ipv4AddressParser,
-    Ipv4AddressParserBuilder, Ipv6AddressParser, Ipv6AddressParserBuilder, is_ipv4, is_ipv6,
-    parse_ipv4, parse_ipv6,
+    AddressConstraint, AddressParserError, AddressReason, Ipv4AddressFormat,
+    Ipv4AddressFormatBuilder, Ipv6AddressFormat, Ipv6AddressFormatBuilder,
 };
-pub use error::BuildError;
-pub use eui::{
-    EuiError, EuiReason, eui48_text, eui64_text, is_eui48, is_eui64, parse_eui48, parse_eui64,
-};
+pub use error::{BuildError, UnwritableReason};
+pub use eui::{EuiError, EuiFormat, EuiFormatBuilder, EuiReason, EuiWidth};
 pub use host::{Host, HostError, HostReason};
 pub use host_name::{
     HostName, HostNameConstraint, HostNameParser, HostNameParserBuilder, HostNameParserError,
@@ -70,13 +71,14 @@ pub use mailbox::{
     MailboxReason,
 };
 pub use network::{
-    Ipv4Network, Ipv4NetworkParser, Ipv4NetworkParserBuilder, Ipv6Network, Ipv6NetworkParser,
-    Ipv6NetworkParserBuilder, NetworkConstraint, NetworkParserError, NetworkReason,
+    Ipv4Network, Ipv4NetworkFormat, Ipv4NetworkFormatBuilder, Ipv6Network, Ipv6NetworkFormat,
+    Ipv6NetworkFormatBuilder, NetworkConstraint, NetworkParserError, NetworkReason,
     PrefixLengthError,
 };
 pub use punycode::{
     PunycodeError, PunycodeLimit, PunycodeReason, decode_punycode, encode_punycode,
 };
+pub use sink::Sink;
 pub use template::{
     ExpansionError, ExpansionReason, UriTemplate, UriTemplateConstraint, UriTemplateParser,
     UriTemplateParserBuilder, UriTemplateParserError, UriTemplateReason, Value, Variables,

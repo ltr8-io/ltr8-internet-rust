@@ -4,11 +4,13 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::error::Error;
+use core::fmt::Write as _;
 use core::net::{Ipv4Addr, Ipv6Addr};
 
 use crate::error::{BuildError, code_enum, refusal_error};
 use crate::network::{Ipv4Network, Ipv6Network, Net, canonical, inside, wanted};
-use crate::text::hex_value;
+use crate::sink::Sink;
+use crate::text::{Stack, hex_value};
 
 code_enum! {
     /// Why a text is refused as an IPv4 or IPv6 address. The index is the character that cannot
@@ -46,7 +48,8 @@ code_enum! {
 
 refusal_error! {
     option_only;
-    /// A text refused as an address, or an address that a parser's options refuse.
+    /// A text refused as an address, or an address that a format's options refuse: what every read
+    /// and write of an [`Ipv4AddressFormat`] and an [`Ipv6AddressFormat`] answers when it refuses.
     ///
     /// A refusal holds nothing of the text, so it is safe to log. Both variants are
     /// `#[non_exhaustive]`, so that a member can be added to either:
@@ -75,7 +78,7 @@ refusal_error! {
     /// ```
     AddressParserError, AddressReason, AddressConstraint, usize,
     "The text is no address.",
-    "The address is one that the parser's options refuse."
+    "The address is one that the format's options refuse, read or to be written."
 }
 
 pub(crate) type Fault = (AddressReason, usize);
@@ -255,70 +258,37 @@ fn syntax((reason, index): Fault) -> AddressParserError {
     AddressParserError::Syntax { reason, index }
 }
 
-/// Reads an IPv4 address: four dec-octets of `0` to `255` with no leading zero, and nothing else.
-///
-/// A text is anything that gives its bytes, a `str` or octets that may be no UTF-8, and an index
-/// counts bytes. A range of a larger text is read from a slice of it.
-///
-/// # Errors
-///
-/// The text is no address, with the [`AddressReason`] and the index of the first character that
-/// cannot continue one.
-///
-/// ```
-/// use ltr8_internet::parse_ipv4;
-///
-/// assert_eq!(parse_ipv4("192.0.2.1")?.octets(), [192, 0, 2, 1]);
-/// assert!(parse_ipv4("192.0.2.01").is_err());
-/// # Ok::<(), ltr8_internet::AddressParserError>(())
-/// ```
-pub fn parse_ipv4<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Ipv4Addr, AddressParserError> {
-    let t = text.as_ref();
+/// The judged text as a `str`. A judged address is ASCII.
+pub(crate) fn judged_str(text: &[u8]) -> &str {
+    core::str::from_utf8(text).unwrap_or("")
+}
+
+fn read_ipv4(t: &[u8]) -> Result<Ipv4Addr, Fault> {
     let mut octets = [0u8; 4];
-    scan_ipv4(t, 0, t.len(), 0, &mut octets).map_err(syntax)?;
+    scan_ipv4(t, 0, t.len(), 0, &mut octets)?;
     Ok(Ipv4Addr::from(octets))
 }
 
-/// Reads an IPv6 address as RFC 4291 section 2.2 writes it: eight groups of one to four
-/// hexadecimal digits of either case, `::` once for one or more zero groups, and a dotted quad in
-/// the last 32 bits. A zone identifier is refused.
-///
-/// A text is anything that gives its bytes, and an index counts bytes.
-///
-/// # Errors
-///
-/// The text is no address, with the [`AddressReason`] and the index of the first character that
-/// cannot continue one.
-///
-/// ```
-/// use ltr8_internet::parse_ipv6;
-///
-/// assert_eq!(parse_ipv6("2001:DB8::1")?.to_string(), "2001:db8::1");
-/// assert!(parse_ipv6("fe80::1%eth0").is_err());
-/// # Ok::<(), ltr8_internet::AddressParserError>(())
-/// ```
-pub fn parse_ipv6<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Ipv6Addr, AddressParserError> {
-    let t = text.as_ref();
-    scan_ipv6(t, 0, t.len()).map(Ipv6Addr::from).map_err(syntax)
+fn read_ipv6(t: &[u8]) -> Result<Ipv6Addr, Fault> {
+    scan_ipv6(t, 0, t.len()).map(Ipv6Addr::from)
 }
 
-/// Whether the text is an IPv4 address.
-#[must_use]
-pub fn is_ipv4<T: AsRef<[u8]> + ?Sized>(text: &T) -> bool {
-    parse_ipv4(text).is_ok()
+/// Appends an address as its `Display` spells it, which is the one spelling a write chooses, with
+/// no allocation of its own.
+pub(crate) fn append_address<S: Sink + ?Sized>(sink: &mut S, address: impl core::fmt::Display) {
+    // An IPv6 address is at most 45 characters, as `::ffff:255.255.255.255` with groups before.
+    let mut text = Stack::<45>::new();
+    let _ = write!(text, "{address}");
+    sink.append(text.as_str());
 }
 
-/// Whether the text is an IPv6 address.
-#[must_use]
-pub fn is_ipv6<T: AsRef<[u8]> + ?Sized>(text: &T) -> bool {
-    parse_ipv6(text).is_ok()
-}
-
-macro_rules! address_parser {
+macro_rules! address_format {
     (
-        $parser:ident, $builder:ident, $network:ident, $address:ident, $parse:ident, $family:literal
+        $format:ident, $builder:ident, $network:ident, $address:ident, $bits:ident, $read:ident,
+        $family:literal, $spelling:literal, $example:literal
     ) => {
-        #[doc = concat!("A reader of ", $family, " addresses whose options limit what is admitted.")]
+        #[doc = concat!("Reads and writes an ", $family, " address, under options that limit what is")]
+        /// admitted: one value for both directions.
         ///
         /// | Option | Admits |
         /// |---|---|
@@ -327,20 +297,26 @@ macro_rules! address_parser {
         ///
         /// Each option is unset until it is given. A network of an option is a set of addresses and
         /// its host bits mean nothing, a list is a set, and an empty `excluding` excludes nothing.
-        /// The options are judged once the text is an address, `within` first. Options make no
-        /// parser where `within` is empty.
+        /// The options are judged once the text is an address, `within` first, and a write of an
+        /// address is held to them as a read is. Options make no format where `within` is empty.
         ///
-        /// Two parsers made of the same options are equal, once each is resolved: the networks
+        #[doc = concat!("A write spells an address ", $spelling, ", as `Display` does: the one")]
+        /// spelling the format chooses, which its read gives back as the same address.
+        ///
+        /// Two formats made of the same options are equal, once each is resolved: the networks
         /// are held without host bits, in order and without one that another holds, so lists
-        /// written differently that admit the same addresses make one parser, and equal parsers
-        /// answer every text alike. An empty `excluding` is one left out.
+        /// written differently that admit the same addresses make one format, and equal formats
+        /// answer every text alike. An empty `excluding` is one left out. A format of no list is
+        /// a `const`; one with a list is `Clone`, and holds the list in one allocation.
+        ///
+        #[doc = $example]
         #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-        pub struct $parser {
+        pub struct $format {
             within: Option<Box<[$network]>>,
             excluding: Option<Box<[$network]>>,
         }
 
-        #[doc = concat!("The options of an [`", stringify!($parser), "`], set one at a time. A setter")]
+        #[doc = concat!("The options of an [`", stringify!($format), "`], set one at a time. A setter")]
         /// that is called twice keeps the second.
         #[derive(Debug, Clone, PartialEq, Eq)]
         #[must_use]
@@ -349,14 +325,14 @@ macro_rules! address_parser {
             excluding: Option<Vec<$network>>,
         }
 
-        impl $parser {
-            /// The parser with no option set: every address is admitted.
-            pub const ANY: Self = Self {
+        impl $format {
+            /// The format with no option set: every address is admitted.
+            pub const STANDARD: Self = Self {
                 within: None,
                 excluding: None,
             };
 
-            /// Begins a parser whose options are set one at a time.
+            /// Begins a format whose options are set one at a time.
             pub const fn builder() -> $builder {
                 $builder {
                     within: None,
@@ -364,45 +340,186 @@ macro_rules! address_parser {
                 }
             }
 
+            /// The networks of `within`, as the format holds them: without host bits, in order and
+            /// without one that another holds. `None` where it is not set.
+            #[must_use]
+            pub fn within(&self) -> Option<&[$network]> {
+                self.within.as_deref()
+            }
+
+            /// The networks of `excluding`, held as `within`'s are. `None` where it is not set or
+            /// is empty.
+            #[must_use]
+            pub fn excluding(&self) -> Option<&[$network]> {
+                self.excluding.as_deref()
+            }
+
+            fn judge(&self, t: &[u8]) -> Result<$address, AddressParserError> {
+                let address = $read(t).map_err(syntax)?;
+                self.held(address)?;
+                Ok(address)
+            }
+
+            /// Holds an address to the options, `within` first.
+            fn held(&self, address: $address) -> Result<(), AddressParserError> {
+                let value = <$network as Net>::number(address);
+                let constraint = if self.within.as_ref().is_some_and(|within| !inside(within, value)) {
+                    AddressConstraint::Within
+                } else if self.excluding.as_ref().is_some_and(|excluding| inside(excluding, value)) {
+                    AddressConstraint::Excluding
+                } else {
+                    return Ok(());
+                };
+                Err(AddressParserError::Constraint { constraint })
+            }
+
             /// Reads the text to an address.
+            ///
+            /// A text is anything that gives its bytes, a `str` or octets that may be no UTF-8, and
+            /// an index counts bytes. A range of a larger text is read from a slice of it, and an
+            /// index counts from the slice's start.
             ///
             /// # Errors
             ///
-            /// The text is no address, or it is one that the options refuse.
-            pub fn parse<T: AsRef<[u8]> + ?Sized>(
+            /// The text is no address, with the [`AddressReason`] and the index of the first
+            /// character that cannot continue one, or it is an address that the options refuse.
+            pub fn read<T: AsRef<[u8]> + ?Sized>(
                 &self,
                 text: &T,
             ) -> Result<$address, AddressParserError> {
-                let address = $parse(text)?;
-                match self.violation(&address) {
-                    Some(constraint) => Err(AddressParserError::Constraint {
-                constraint,
-            }),
-                    None => Ok(address),
-                }
+                self.judge(text.as_ref())
             }
 
-            /// Whether the text is one that [`parse`](Self::parse) reads.
+            /// What [`read`](Self::read) answers, or `None` where it refuses.
+            #[must_use]
+            pub fn try_read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Option<$address> {
+                self.judge(text.as_ref()).ok()
+            }
+
+            /// Reads the text and answers it as it was given, borrowed: a text that
+            /// [`read`](Self::read) reads, refused where `read` refuses it, with the same error.
+            ///
+            /// # Errors
+            ///
+            /// Those of [`read`](Self::read).
+            pub fn read_str<'t, T: AsRef<[u8]> + ?Sized>(
+                &self,
+                text: &'t T,
+            ) -> Result<&'t str, AddressParserError> {
+                let text = text.as_ref();
+                self.judge(text)?;
+                Ok(judged_str(text))
+            }
+
+            /// What [`read_str`](Self::read_str) answers, or `None` where it refuses.
+            #[must_use]
+            pub fn try_read_str<'t, T: AsRef<[u8]> + ?Sized>(&self, text: &'t T) -> Option<&'t str> {
+                let text = text.as_ref();
+                self.judge(text).ok()?;
+                Some(judged_str(text))
+            }
+
+            #[doc = concat!("Reads the text and answers what the caller's function makes of the address's")]
+            #[doc = concat!("bits, a `", stringify!($bits), "`, the first octet the highest. The")]
+            /// function is called once, after the text is judged by every option, and never for a
+            /// text refused.
+            ///
+            /// # Errors
+            ///
+            /// Those of [`read`](Self::read).
+            pub fn read_value<V, T: AsRef<[u8]> + ?Sized>(
+                &self,
+                text: &T,
+                value: impl FnOnce($bits) -> V,
+            ) -> Result<V, AddressParserError> {
+                self.judge(text.as_ref()).map(|address| value($bits::from(address)))
+            }
+
+            /// What [`read_value`](Self::read_value) answers, or `None` where it refuses. It calls
+            /// the function only for a text it reads.
+            pub fn try_read_value<V, T: AsRef<[u8]> + ?Sized>(
+                &self,
+                text: &T,
+                value: impl FnOnce($bits) -> V,
+            ) -> Option<V> {
+                self.try_read(text).map(|address| value($bits::from(address)))
+            }
+
+            /// Whether [`read`](Self::read) reads the text. It makes no error and allocates
+            /// nothing.
             #[must_use]
             pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
-                self.parse(text).is_ok()
+                self.judge(text.as_ref()).is_ok()
             }
 
-            /// The option that an address breaks, or none.
+            /// Appends the address in the format's one spelling, which the format's
+            /// [`read`](Self::read) gives back as the same address.
+            ///
+            /// # Errors
+            ///
+            /// The options refuse the address, as a read of it refuses it:
+            /// [`AddressParserError::Constraint`]. Nothing is appended.
+            pub fn write<S: Sink>(
+                &self,
+                sink: &mut S,
+                address: $address,
+            ) -> Result<(), AddressParserError> {
+                self.held(address)?;
+                append_address(sink, address);
+                Ok(())
+            }
+
+            /// Appends the address of these bits, as [`write`](Self::write) appends it, so that
+            /// what [`read_value`](Self::read_value) hands goes both ways.
+            ///
+            /// # Errors
+            ///
+            /// Those of [`write`](Self::write).
+            pub fn write_parts<S: Sink>(
+                &self,
+                sink: &mut S,
+                bits: $bits,
+            ) -> Result<(), AddressParserError> {
+                self.write(sink, $address::from(bits))
+            }
+
+            /// Appends the text as it is, where [`read_str`](Self::read_str) reads it, so that a
+            /// text read and written goes both ways unchanged under every option.
+            ///
+            /// # Errors
+            ///
+            /// Those of [`read`](Self::read) of the text. Nothing is appended.
+            pub fn write_str<S: Sink>(&self, sink: &mut S, text: &str) -> Result<(), AddressParserError> {
+                self.judge(text.as_bytes())?;
+                sink.append(text);
+                Ok(())
+            }
+
+            /// Whether [`write`](Self::write) writes the address. It spells nothing and allocates
+            /// nothing.
             #[must_use]
-            pub fn violation(&self, address: &$address) -> Option<AddressConstraint> {
-                let value = <$network as Net>::number(*address);
-                if let Some(within) = &self.within {
-                    if !inside(within, value) {
-                        return Some(AddressConstraint::Within);
-                    }
-                }
-                if let Some(excluding) = &self.excluding {
-                    if inside(excluding, value) {
-                        return Some(AddressConstraint::Excluding);
-                    }
-                }
-                None
+            pub fn is_writable(&self, address: $address) -> bool {
+                self.held(address).is_ok()
+            }
+
+            /// Whether [`write_parts`](Self::write_parts) writes the address of these bits.
+            #[must_use]
+            pub fn is_writable_parts(&self, bits: $bits) -> bool {
+                self.is_writable($address::from(bits))
+            }
+
+            /// Whether [`write_str`](Self::write_str) writes the text, which is where
+            /// [`is_valid`](Self::is_valid) is true.
+            #[must_use]
+            pub fn is_writable_str(&self, text: &str) -> bool {
+                self.is_valid(text)
+            }
+        }
+
+        impl Default for $format {
+            #[doc = concat!("[`", stringify!($format), "::STANDARD`].")]
+            fn default() -> Self {
+                Self::STANDARD
             }
         }
 
@@ -419,16 +536,16 @@ macro_rules! address_parser {
                 self
             }
 
-            /// Makes the parser.
+            /// Makes the format.
             ///
             /// # Errors
             ///
             /// `within` is empty, which admits no address.
-            pub fn build(self) -> Result<$parser, BuildError> {
+            pub fn build(self) -> Result<$format, BuildError> {
                 if self.within.as_ref().is_some_and(Vec::is_empty) {
                     return Err(BuildError("within is empty, which admits no address"));
                 }
-                Ok($parser {
+                Ok($format {
                     within: self.within.map(|networks| canonical(&networks, true)),
                     excluding: wanted(self.excluding.map(|networks| canonical(&networks, true))),
                 })
@@ -437,19 +554,25 @@ macro_rules! address_parser {
     };
 }
 
-address_parser!(
-    Ipv4AddressParser,
-    Ipv4AddressParserBuilder,
+address_format!(
+    Ipv4AddressFormat,
+    Ipv4AddressFormatBuilder,
     Ipv4Network,
     Ipv4Addr,
-    parse_ipv4,
-    "IPv4"
+    u32,
+    read_ipv4,
+    "IPv4",
+    "as four decimal octets with no leading zero",
+    "```\nuse ltr8_internet::{Ipv4AddressFormat, Ipv4Network};\n\nlet address = Ipv4AddressFormat::STANDARD.read(\"192.0.2.1\")?;\nassert_eq!(address.octets(), [192, 0, 2, 1]);\nassert!(!Ipv4AddressFormat::STANDARD.is_valid(\"192.0.2.01\"));\n\nlet internal = Ipv4AddressFormat::builder()\n    .within(&[\"10.0.0.0/8\".parse::<Ipv4Network>()?])\n    .build()?;\nassert!(internal.try_read(\"192.0.2.1\").is_none());\nlet mut text = String::new();\ninternal.write_parts(&mut text, 0x0A01_0203)?;\nassert_eq!(text, \"10.1.2.3\");\n# Ok::<(), Box<dyn core::error::Error>>(())\n```"
 );
-address_parser!(
-    Ipv6AddressParser,
-    Ipv6AddressParserBuilder,
+address_format!(
+    Ipv6AddressFormat,
+    Ipv6AddressFormatBuilder,
     Ipv6Network,
     Ipv6Addr,
-    parse_ipv6,
-    "IPv6"
+    u128,
+    read_ipv6,
+    "IPv6",
+    "as RFC 5952 section 4 writes it, in lower case with the longest run of two or more zero groups as `::`",
+    "```\nuse ltr8_internet::Ipv6AddressFormat;\n\nlet address = Ipv6AddressFormat::STANDARD.read(\"2001:DB8:0:0::1\")?;\nlet mut text = String::new();\nIpv6AddressFormat::STANDARD.write(&mut text, address)?;\nassert_eq!(text, \"2001:db8::1\");\nassert!(!Ipv6AddressFormat::STANDARD.is_valid(\"fe80::1%eth0\"));\n# Ok::<(), Box<dyn core::error::Error>>(())\n```"
 );

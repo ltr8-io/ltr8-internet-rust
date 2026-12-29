@@ -11,13 +11,12 @@ use std::path::Path;
 use std::rc::Rc;
 
 use ltr8_internet::{
-    AddressParserError, EuiError, Host, HostError, HostName, HostNameParser, HostNameParserError,
-    HostPort, HostPortParser, HostPortParserError, Ipv4AddressParser, Ipv4Network,
-    Ipv4NetworkParser, Ipv6AddressParser, Ipv6Network, Ipv6NetworkParser, Iri, IriParser,
-    IriParserError, Mailbox, MailboxParser, MailboxParserError, NetworkParserError, PunycodeError,
-    UriTemplate, UriTemplateParser, UriTemplateParserError, decode_punycode, encode_punycode,
-    eui48_text, eui64_text, is_eui48, is_eui64, is_ipv4, is_ipv6, parse_eui48, parse_eui64,
-    parse_ipv4, parse_ipv6,
+    AddressParserError, EuiError, EuiFormat, EuiWidth, Host, HostError, HostName, HostNameParser,
+    HostNameParserError, HostPort, HostPortParser, HostPortParserError, Ipv4AddressFormat,
+    Ipv4Network, Ipv4NetworkFormat, Ipv6AddressFormat, Ipv6Network, Ipv6NetworkFormat, Iri,
+    IriParser, IriParserError, Mailbox, MailboxParser, MailboxParserError, NetworkParserError,
+    PunycodeError, UriTemplate, UriTemplateParser, UriTemplateParserError, decode_punycode,
+    encode_punycode,
 };
 use serde_json::{Map, Value, json};
 use suite::{Answer, Asked, Case};
@@ -31,6 +30,8 @@ enum Said {
     /// A refusal of the limit kind: the limit's name in the suite's terms, and its index.
     Limit(String, Option<usize>),
     Constraint(String),
+    /// The reads of one format, which answer alike, did not.
+    Disagreement(String),
 }
 
 trait Index {
@@ -99,8 +100,23 @@ macro_rules! refusal {
 }
 
 refusal!(AddressParserError, both);
-refusal!(NetworkParserError, both);
 refusal!(EuiError, syntax);
+
+impl Refusal for NetworkParserError {
+    fn said(&self) -> Said {
+        match self {
+            NetworkParserError::Syntax { reason, index, .. } => {
+                Said::Reason(reason.code().into(), Some(*index))
+            }
+            NetworkParserError::HostBits { .. } => Said::Constraint("zero_host_bits".into()),
+            NetworkParserError::Bound { constraint, .. }
+            | NetworkParserError::Constraint { constraint, .. } => {
+                Said::Constraint(constraint.name().into())
+            }
+            other => panic!("{other:?} is no refusal of the suite"),
+        }
+    }
+}
 refusal!(HostNameParserError, both);
 refusal!(HostError, syntax);
 refusal!(HostPortParserError, both);
@@ -150,6 +166,82 @@ struct Engine {
     plain_valid: Box<dyn Fn(&[u8]) -> bool>,
     /// Whether the parser made of no option is the parser of the plain reads.
     is_any: bool,
+    /// What a format asks of a text it reads, with the text the case states it writes: that the
+    /// value and its parts are written to it, into a text and into octets, and read back, and
+    /// that the text as given is written as given. A reader of no format asks nothing.
+    accepted: Box<dyn Fn(&[u8], Option<&str>) -> Result<(), String>>,
+}
+
+/// No question of a write, for a reader of no format.
+fn nothing_written() -> Box<dyn Fn(&[u8], Option<&str>) -> Result<(), String>> {
+    Box::new(|_, _| Ok(()))
+}
+
+/// Asks every read of a format, which agree: the read, the read of the text as given, the read by
+/// a value function, each quiet form and the check. What `read` says is the answer.
+macro_rules! ask {
+    ($format:expr, $text:expr, $shape:expr, $parts:expr, $value:expr) => {{
+        let (format, text) = (&$format, $text);
+        let read = format.read(text);
+        let said = said(read.clone(), $shape);
+        let mut parted: Vec<String> = Vec::new();
+        if read
+            .as_ref()
+            .ok()
+            .map(|value| format!("{:?}", $parts(value)))
+            != format.read_value(text, $value).ok()
+        {
+            parted.push("read_value".into());
+        }
+        let checks = [
+            (
+                "try_read",
+                format.try_read(text).ok_or(()) == read.clone().map_err(|_| ()),
+            ),
+            (
+                "read_str",
+                format.read_str(text).map(|_| ()) == read.clone().map(|_| ()),
+            ),
+            (
+                "read_str's text",
+                format
+                    .read_str(text)
+                    .ok()
+                    .is_none_or(|given| given.as_bytes() == text),
+            ),
+            (
+                "try_read_str",
+                format.try_read_str(text).is_some() == read.is_ok(),
+            ),
+            (
+                "try_read_value",
+                format.try_read_value(text, $value) == format.read_value(text, $value).ok(),
+            ),
+            ("is_valid", format.is_valid(text) == read.is_ok()),
+            ("write_str", {
+                // The text as given is written where it is read, refused as the read refuses it,
+                // and refused with nothing appended.
+                std::str::from_utf8(text).map_or(true, |given| {
+                    let mut sink = String::new();
+                    let wrote = format.write_str(&mut sink, given);
+                    wrote.clone().err() == read.clone().err()
+                        && format.is_writable_str(given) == read.is_ok()
+                        && sink == if wrote.is_ok() { given } else { "" }
+                })
+            }),
+        ];
+        parted.extend(
+            checks
+                .iter()
+                .filter(|(_, agree)| !agree)
+                .map(|(name, _)| (*name).to_owned()),
+        );
+        if parted.is_empty() {
+            said
+        } else {
+            Said::Disagreement(format!("{parted:?} answer otherwise than read: {said:?}"))
+        }
+    }};
 }
 
 enum Made {
@@ -219,6 +311,63 @@ impl Opts<'_> {
     }
 }
 
+/// A value written by a format, by value and by parts, into a text and into octets, each after
+/// what the sink held: each writes the same text, or each refuses alike and writes nothing.
+fn writes<E: std::fmt::Debug + PartialEq>(
+    by_value: impl Fn(&mut String) -> Result<(), E>,
+    by_parts: impl Fn(&mut String) -> Result<(), E>,
+    into_octets: impl Fn(&mut Vec<u8>) -> Result<(), E>,
+) -> Result<Result<String, E>, String> {
+    let (mut value, mut parts, mut octets) = (
+        String::from("before"),
+        String::from("before"),
+        b"before".to_vec(),
+    );
+    let answers = (
+        by_value(&mut value),
+        by_parts(&mut parts),
+        into_octets(&mut octets),
+    );
+    if answers.0 != answers.1 || answers.0 != answers.2 {
+        return Err(format!("the writes part: {answers:?}"));
+    }
+    if value != parts || value.as_bytes() != octets {
+        return Err(format!(
+            "the writes wrote {value:?}, {parts:?} and {octets:?}"
+        ));
+    }
+    match answers.0 {
+        Ok(()) => Ok(Ok(value["before".len()..].to_owned())),
+        Err(error) if value == "before" => Ok(Err(error)),
+        Err(_) => Err("a refused write wrote".into()),
+    }
+}
+
+/// The text as given goes both ways under every option: `write_str` appends what `read_str` reads,
+/// unchanged, and refuses as the read does.
+macro_rules! as_given {
+    ($format:expr, $text:expr) => {{
+        let (format, text): (_, &[u8]) = (&$format, $text);
+        match std::str::from_utf8(text) {
+            Ok(given) => {
+                let mut again = String::new();
+                let wrote = format.write_str(&mut again, given);
+                if wrote.clone().err() != format.read(text).err() {
+                    return Err(format!("write_str answers {wrote:?}, which read does not"));
+                }
+                if format.is_writable_str(given) != wrote.is_ok() {
+                    return Err("is_writable_str answers otherwise than write_str".into());
+                }
+                if wrote.is_ok() && again != given {
+                    return Err(format!("write_str wrote {again:?}"));
+                }
+                Ok(())
+            }
+            Err(_) => Ok(()),
+        }
+    }};
+}
+
 macro_rules! networks {
     ($opts:expr, $name:expr, $network:ident, $v6:expr) => {{
         match $opts.list($name)? {
@@ -241,39 +390,88 @@ macro_rules! networks {
 }
 
 macro_rules! address_engine {
-    ($name:ident, $parser:ident, $network:ident, $addr:ident, $parse:ident, $is:ident, $v6:expr) => {
+    ($name:ident, $format:ident, $network:ident, $addr:ident, $bits:ident, $v6:expr) => {
         fn $name(o: &Opts) -> Reading<Made> {
             o.known(&["within", "excluding"])?;
-            let mut builder = $parser::builder();
+            let mut builder = $format::builder();
             if let Some(within) = networks!(o, "within", $network, $v6) {
                 builder = builder.within(&within);
             }
             if let Some(excluding) = networks!(o, "excluding", $network, $v6) {
                 builder = builder.excluding(&excluding);
             }
-            let Ok(parser) = builder.build() else {
+            let Ok(format) = builder.build() else {
                 return Ok(Made::Refused);
             };
-            let parser = Rc::new(parser);
+            // A format built again from its accessors is the same format.
+            let mut again = $format::builder();
+            if let Some(within) = format.within() {
+                again = again.within(within);
+            }
+            if let Some(excluding) = format.excluding() {
+                again = again.excluding(excluding);
+            }
+            if again.build().as_ref() != Ok(&format) {
+                return Err(Stop::Fault(
+                    "a format built from its accessors is another".into(),
+                ));
+            }
+            let format = Rc::new(format);
             let shape = |address: &std::net::$addr| {
                 (json!(hex(&address.octets())), Some(address.to_string()))
             };
-            let (reads, checks, judges) = (parser.clone(), parser.clone(), parser.clone());
+            let parts = |address: &std::net::$addr| $bits::from(*address);
+            let (reads, checks, judges, writer) = (
+                format.clone(),
+                format.clone(),
+                format.clone(),
+                format.clone(),
+            );
             Ok(Made::Engine(Engine {
-                read: Box::new(move |t| said(reads.parse(t), shape)),
+                read: Box::new(move |t| ask!(reads, t, shape, parts, |a| format!("{a:?}"))),
                 valid: Box::new(move |t| checks.is_valid(t)),
                 value: Box::new(move |t, name| {
-                    let address = $parse(t).map_err(|e| format!("{e:?}"))?;
-                    match judges.violation(&address).map(|c| c.name()) {
-                        Some(found) if found == name => Ok(()),
-                        other => Err(format!(
-                            "violation of the value named {other:?}, not {name}"
-                        )),
+                    let address = $format::STANDARD.read(t).map_err(|e| format!("{e:?}"))?;
+                    // A value the read refuses is one the write refuses, with the same error.
+                    let read = judges.read(t).err();
+                    let written = judges.write(&mut String::new(), address).err();
+                    if read != written || judges.is_writable(address) {
+                        return Err(format!("the write answers {written:?}, the read {read:?}"));
+                    }
+                    match written.map(|error| error.said()) {
+                        Some(Said::Constraint(found)) if found == name => Ok(()),
+                        other => Err(format!("a write refused for {other:?}, not {name}")),
                     }
                 }),
-                plain: Box::new(move |t, _| vec![("the plain read", said($parse(t), shape))]),
-                plain_valid: Box::new(move |t| $is(t)),
-                is_any: *parser == $parser::ANY,
+                plain: Box::new(move |t, _| {
+                    vec![(
+                        "the plain read",
+                        ask!($format::STANDARD, t, shape, parts, |a| format!("{a:?}")),
+                    )]
+                }),
+                plain_valid: Box::new(move |t| $format::STANDARD.is_valid(t)),
+                is_any: *format == $format::STANDARD,
+                accepted: Box::new(move |t, written| {
+                    let address = writer.read(t).map_err(|e| format!("{e:?}"))?;
+                    let wrote = writes(
+                        |sink| writer.write(sink, address),
+                        |sink| writer.write_parts(sink, $bits::from(address)),
+                        |sink| writer.write(sink, address),
+                    )?
+                    .map_err(|e| format!("a write of what was read is refused: {e:?}"))?;
+                    if written.is_some_and(|written| written != wrote) {
+                        return Err(format!("the format wrote {wrote:?}"));
+                    }
+                    if !writer.is_writable(address)
+                        || !writer.is_writable_parts($bits::from(address))
+                    {
+                        return Err("is_writable answers false for what is written".into());
+                    }
+                    if writer.read(&wrote).as_ref() != Ok(&address) {
+                        return Err("what is written reads as another address".into());
+                    }
+                    as_given!(writer, t)
+                }),
             }))
         }
     };
@@ -281,20 +479,18 @@ macro_rules! address_engine {
 
 address_engine!(
     address4,
-    Ipv4AddressParser,
+    Ipv4AddressFormat,
     Ipv4Network,
     Ipv4Addr,
-    parse_ipv4,
-    is_ipv4,
+    u32,
     false
 );
 address_engine!(
     address6,
-    Ipv6AddressParser,
+    Ipv6AddressFormat,
     Ipv6Network,
     Ipv6Addr,
-    parse_ipv6,
-    is_ipv6,
+    u128,
     true
 );
 
@@ -307,7 +503,7 @@ fn network_value<A: Into<std::net::IpAddr>>(address: A, length: u8) -> Value {
 }
 
 macro_rules! network_engine {
-    ($name:ident, $parser:ident, $network:ident, $v6:expr, $with_options:expr) => {
+    ($name:ident, $format:ident, $network:ident, $bits:ident, $v6:expr, $with_options:expr) => {
         fn $name(o: &Opts) -> Reading<Made> {
             let shape = |network: &$network| {
                 (
@@ -328,6 +524,7 @@ macro_rules! network_engine {
                         "is a network read by a parser that has no options".into(),
                     ));
                 }
+                // The read that admits host bits is the network's own, and no format's.
                 return Ok(Made::Engine(Engine {
                     read: Box::new(move |t| said($network::parse(t), shape)),
                     valid: Box::new(|t| $network::is_valid(t)),
@@ -335,10 +532,11 @@ macro_rules! network_engine {
                     plain: Box::new(plain),
                     plain_valid: Box::new(|t| $network::is_valid(t)),
                     is_any: true,
+                    accepted: nothing_written(),
                 }));
             }
             o.known(&["min_prefix", "max_prefix", "within", "excluding"])?;
-            let mut builder = $parser::builder();
+            let mut builder = $format::builder();
             if let Some(least) = o.integer::<u8>("min_prefix")? {
                 builder = builder.min_prefix(least);
             }
@@ -351,60 +549,170 @@ macro_rules! network_engine {
             if let Some(excluding) = networks!(o, "excluding", $network, $v6) {
                 builder = builder.excluding(&excluding);
             }
-            let Ok(parser) = builder.build() else {
+            let Ok(format) = builder.build() else {
                 return Ok(Made::Refused);
             };
-            let parser = Rc::new(parser);
-            let (reads, checks, judges) = (parser.clone(), parser.clone(), parser.clone());
+            let mut again = $format::builder();
+            again = again
+                .min_prefix(format.min_prefix())
+                .max_prefix(format.max_prefix());
+            if let Some(within) = format.within() {
+                again = again.within(within);
+            }
+            if let Some(excluding) = format.excluding() {
+                again = again.excluding(excluding);
+            }
+            if again.build().as_ref() != Ok(&format) {
+                return Err(Stop::Fault(
+                    "a format built from its accessors is another".into(),
+                ));
+            }
+            let format = Rc::new(format);
+            let parts =
+                |network: &$network| ($bits::from(network.address()), network.prefix_length());
+            let (reads, checks, judges, writer) = (
+                format.clone(),
+                format.clone(),
+                format.clone(),
+                format.clone(),
+            );
             Ok(Made::Engine(Engine {
-                read: Box::new(move |t| said(reads.parse(t), shape)),
+                read: Box::new(move |t| {
+                    ask!(reads, t, shape, parts, |a, b| format!("{:?}", (a, b)))
+                }),
                 valid: Box::new(move |t| checks.is_valid(t)),
                 value: Box::new(move |t, name| {
                     let network = $network::parse(t).map_err(|e| format!("{e:?}"))?;
-                    match judges.violation(&network).map(|c| c.name()) {
-                        Some(found) if found == name => Ok(()),
-                        other => Err(format!(
-                            "violation of the value named {other:?}, not {name}"
-                        )),
+                    let read = judges.read(t).err();
+                    let written = judges.write(&mut String::new(), network).err();
+                    let (bits, length) = parts(&network);
+                    let by_parts = judges.write_parts(&mut String::new(), bits, length).err();
+                    if read != written || written != by_parts || judges.is_writable(network) {
+                        return Err(format!("the write answers {written:?}, the read {read:?}"));
+                    }
+                    match written.map(|error| error.said()) {
+                        Some(Said::Constraint(found)) if found == name => Ok(()),
+                        other => Err(format!("a write refused for {other:?}, not {name}")),
                     }
                 }),
                 plain: Box::new(move |t, _| {
                     vec![(
-                        "the parser of no option",
-                        said($parser::ANY.parse(t), shape),
+                        "the format of no option",
+                        ask!($format::STANDARD, t, shape, parts, |a, b| format!(
+                            "{:?}",
+                            (a, b)
+                        )),
                     )]
                 }),
-                plain_valid: Box::new(|t| $parser::ANY.is_valid(t)),
-                is_any: *parser == $parser::ANY,
+                plain_valid: Box::new(|t| $format::STANDARD.is_valid(t)),
+                is_any: *format == $format::STANDARD,
+                accepted: Box::new(move |t, written| {
+                    let network = writer.read(t).map_err(|e| format!("{e:?}"))?;
+                    let (bits, length) = parts(&network);
+                    let wrote = writes(
+                        |sink| writer.write(sink, network),
+                        |sink| writer.write_parts(sink, bits, length),
+                        |sink| writer.write(sink, network),
+                    )?
+                    .map_err(|e| format!("a write of what was read is refused: {e:?}"))?;
+                    if written.is_some_and(|written| written != wrote) {
+                        return Err(format!("the format wrote {wrote:?}"));
+                    }
+                    if !writer.is_writable(network) || !writer.is_writable_parts(bits, length) {
+                        return Err("is_writable answers false for what is written".into());
+                    }
+                    if writer.read(&wrote).as_ref() != Ok(&network) {
+                        return Err("what is written reads as another network".into());
+                    }
+                    as_given!(writer, t)
+                }),
             }))
         }
     };
 }
 
-network_engine!(cidr4, Ipv4NetworkParser, Ipv4Network, false, false);
-network_engine!(cidr6, Ipv6NetworkParser, Ipv6Network, true, false);
-network_engine!(cidr4_network, Ipv4NetworkParser, Ipv4Network, false, true);
-network_engine!(cidr6_network, Ipv6NetworkParser, Ipv6Network, true, true);
+network_engine!(cidr4, Ipv4NetworkFormat, Ipv4Network, u32, false, false);
+network_engine!(cidr6, Ipv6NetworkFormat, Ipv6Network, u128, true, false);
+network_engine!(
+    cidr4_network,
+    Ipv4NetworkFormat,
+    Ipv4Network,
+    u32,
+    false,
+    true
+);
+network_engine!(
+    cidr6_network,
+    Ipv6NetworkFormat,
+    Ipv6Network,
+    u128,
+    true,
+    true
+);
 
-macro_rules! eui_engine {
-    ($name:ident, $parse:ident, $is:ident, $text:ident, $n:expr) => {
-        fn $name(o: &Opts) -> Reading<Made> {
-            o.known(&[])?;
-            let shape = |octets: &[u8; $n]| (json!(hex(octets)), Some($text(octets)));
-            Ok(Made::Engine(Engine {
-                read: Box::new(move |t| said($parse(t), shape)),
-                valid: Box::new(|t| $is(t)),
-                value: Box::new(|_, _| Ok(())),
-                plain: Box::new(move |t, _| vec![("the plain read", said($parse(t), shape))]),
-                plain_valid: Box::new(|t| $is(t)),
-                is_any: true,
-            }))
-        }
+fn eui_engine(o: &Opts, width: EuiWidth) -> Reading<Made> {
+    o.known(&[])?;
+    let format = EuiFormat::builder()
+        .width(width)
+        .build()
+        .map_err(|e| e.to_string())?;
+    if format != EuiFormat::new(width) || EuiFormat::new(format.width()) != format {
+        return Err(Stop::Fault("a format of the width is another".into()));
+    }
+    let shape = move |octets: &Vec<u8>| {
+        let mut text = String::new();
+        let _ = format.write(&mut text, octets);
+        (json!(hex(octets)), Some(text))
     };
+    // The value function is handed the octets as a number, the first the highest.
+    let parts = |octets: &Vec<u8>| {
+        octets
+            .iter()
+            .fold(0u64, |number, &octet| (number << 8) | u64::from(octet))
+    };
+    Ok(Made::Engine(Engine {
+        read: Box::new(move |t| {
+            let said = ask!(format, t, shape, parts, |a| format!("{a:?}"));
+            let number = format.read_u64(t).ok();
+            if number != format.try_read_u64(t)
+                || number != format.read(t).ok().map(|octets| parts(&octets))
+            {
+                return Said::Disagreement("read_u64 answers otherwise than read".into());
+            }
+            said
+        }),
+        valid: Box::new(move |t| format.is_valid(t)),
+        value: Box::new(|_, _| Ok(())),
+        plain: Box::new(move |t, _| {
+            vec![(
+                "the plain read",
+                ask!(EuiFormat::new(width), t, shape, parts, |a| format!("{a:?}")),
+            )]
+        }),
+        plain_valid: Box::new(move |t| EuiFormat::new(width).is_valid(t)),
+        is_any: true,
+        accepted: Box::new(move |t, written| {
+            let number = format.read_u64(t).map_err(|e| format!("{e:?}"))?;
+            let octets = format.read(t).map_err(|e| format!("{e:?}"))?;
+            let wrote = writes(
+                |sink| format.write_parts(sink, number),
+                |sink| format.write(sink, &octets),
+                |sink| format.write_parts(sink, number),
+            )?
+            .map_err(|e| format!("a write of what was read is refused: {e:?}"))?;
+            if written.is_some_and(|written| written != wrote) {
+                return Err(format!("the format wrote {wrote:?}"));
+            }
+            if !format.is_writable_parts(number) || !format.is_writable(&octets) {
+                return Err("is_writable answers false for what is written".into());
+            }
+            if format.read_u64(&wrote) != Ok(number) {
+                return Err("what is written reads as another EUI".into());
+            }
+            as_given!(format, t)
+        }),
+    }))
 }
-
-eui_engine!(eui48, parse_eui48, is_eui48, eui48_text, 6);
-eui_engine!(eui64, parse_eui64, is_eui64, eui64_text, 8);
 
 fn name_shape(name: &HostName) -> (Value, Option<String>) {
     (
@@ -456,6 +764,7 @@ fn host_name(o: &Opts) -> Reading<Made> {
         }),
         plain_valid: Box::new(|t| HostName::is_valid(t)),
         is_any: *parser == HostNameParser::ANY,
+        accepted: nothing_written(),
     }))
 }
 
@@ -475,6 +784,7 @@ fn host(o: &Opts) -> Reading<Made> {
         }),
         plain_valid: Box::new(|t| Host::is_valid(t)),
         is_any: true,
+        accepted: nothing_written(),
     }))
 }
 
@@ -527,6 +837,7 @@ fn host_port(o: &Opts) -> Reading<Made> {
         }),
         plain_valid: Box::new(|t| HostPort::is_valid(t)),
         is_any: parser == HostPortParser::ANY,
+        accepted: nothing_written(),
     }))
 }
 
@@ -575,6 +886,7 @@ fn mailbox(o: &Opts) -> Reading<Made> {
         }),
         plain_valid: Box::new(|t| Mailbox::is_valid(t)),
         is_any: parser == MailboxParser::ANY,
+        accepted: nothing_written(),
     }))
 }
 
@@ -683,6 +995,7 @@ fn reference(o: &Opts, grammar_iri: bool) -> Reading<Made> {
             }
         }),
         is_any: *parser == any,
+        accepted: nothing_written(),
     }))
 }
 
@@ -737,6 +1050,7 @@ fn template(o: &Opts) -> Reading<Made> {
         }),
         plain_valid: Box::new(|t| UriTemplate::is_valid(t)),
         is_any: parser == UriTemplateParser::ANY,
+        accepted: nothing_written(),
     }))
 }
 
@@ -751,6 +1065,7 @@ fn punycode(o: &Opts) -> Reading<Made> {
         plain: Box::new(move |t, _| vec![("the plain read", said(decode_punycode(t), shape))]),
         plain_valid: Box::new(|t| decode_punycode(t).is_ok()),
         is_any: true,
+        accepted: nothing_written(),
     }))
 }
 
@@ -763,8 +1078,8 @@ fn engine(case: &Case) -> Reading<Made> {
         "cidr6" => cidr6(&o),
         "cidr4-network" => cidr4_network(&o),
         "cidr6-network" => cidr6_network(&o),
-        "eui48" => eui48(&o),
-        "eui64" => eui64(&o),
+        "eui48" => eui_engine(&o, EuiWidth::Eui48),
+        "eui64" => eui_engine(&o, EuiWidth::Eui64),
         "host-name" => host_name(&o),
         "host" => host(&o),
         "host-port" => host_port(&o),
@@ -796,37 +1111,90 @@ fn write(format: &str, value: &Value) -> Result<Result<String, String>, String> 
     Ok(Ok(match format {
         "ipv4" => {
             let octets: [u8; 4] = unhex(&text(value)?).try_into().map_err(|_| "no 4 octets")?;
-            std::net::Ipv4Addr::from(octets).to_string()
+            let address = std::net::Ipv4Addr::from(octets);
+            let format = Ipv4AddressFormat::STANDARD;
+            writes(
+                |sink| format.write(sink, address),
+                |sink| format.write_parts(sink, u32::from(address)),
+                |sink| format.write(sink, address),
+            )?
+            .map_err(|e| format!("{e:?}"))?
         }
         "ipv6" => {
             let octets: [u8; 16] = unhex(&text(value)?)
                 .try_into()
                 .map_err(|_| "no 16 octets")?;
-            std::net::Ipv6Addr::from(octets).to_string()
+            let address = std::net::Ipv6Addr::from(octets);
+            let format = Ipv6AddressFormat::STANDARD;
+            writes(
+                |sink| format.write(sink, address),
+                |sink| format.write_parts(sink, u128::from(address)),
+                |sink| format.write(sink, address),
+            )?
+            .map_err(|e| format!("{e:?}"))?
         }
         "cidr4" => {
             let octets: [u8; 4] = unhex(&text(&value["address"])?)
                 .try_into()
                 .map_err(|_| "no 4")?;
-            Ipv4Network::new(octets.into(), number(value, "prefix_length")? as u8)
-                .map_err(|e| format!("{e:?}"))?
-                .to_string()
+            let length =
+                u8::try_from(number(value, "prefix_length")?).map_err(|e| e.to_string())?;
+            let network = Ipv4Network::new(octets.into(), length).map_err(|e| format!("{e:?}"))?;
+            network_written(
+                &network.to_string(),
+                network.host_bits_are_zero(),
+                writes(
+                    |sink| Ipv4NetworkFormat::STANDARD.write(sink, network),
+                    |sink| {
+                        Ipv4NetworkFormat::STANDARD.write_parts(
+                            sink,
+                            u32::from_be_bytes(octets),
+                            length,
+                        )
+                    },
+                    |sink| Ipv4NetworkFormat::STANDARD.write(sink, network),
+                )?,
+            )?
         }
         "cidr6" => {
             let octets: [u8; 16] = unhex(&text(&value["address"])?)
                 .try_into()
                 .map_err(|_| "no 16")?;
-            Ipv6Network::new(octets.into(), number(value, "prefix_length")? as u8)
-                .map_err(|e| format!("{e:?}"))?
-                .to_string()
+            let length =
+                u8::try_from(number(value, "prefix_length")?).map_err(|e| e.to_string())?;
+            let network = Ipv6Network::new(octets.into(), length).map_err(|e| format!("{e:?}"))?;
+            network_written(
+                &network.to_string(),
+                network.host_bits_are_zero(),
+                writes(
+                    |sink| Ipv6NetworkFormat::STANDARD.write(sink, network),
+                    |sink| {
+                        Ipv6NetworkFormat::STANDARD.write_parts(
+                            sink,
+                            u128::from_be_bytes(octets),
+                            length,
+                        )
+                    },
+                    |sink| Ipv6NetworkFormat::STANDARD.write(sink, network),
+                )?,
+            )?
         }
-        "eui48" => {
-            let octets: [u8; 6] = unhex(&text(value)?).try_into().map_err(|_| "no 6 octets")?;
-            eui48_text(&octets)
-        }
-        "eui64" => {
-            let octets: [u8; 8] = unhex(&text(value)?).try_into().map_err(|_| "no 8 octets")?;
-            eui64_text(&octets)
+        "eui48" | "eui64" => {
+            let octets = unhex(&text(value)?);
+            let format = EuiFormat::new(if format == "eui48" {
+                EuiWidth::Eui48
+            } else {
+                EuiWidth::Eui64
+            });
+            let address = octets
+                .iter()
+                .fold(0u64, |number, &octet| (number << 8) | u64::from(octet));
+            writes(
+                |sink| format.write_parts(sink, address),
+                |sink| format.write(sink, &octets),
+                |sink| format.write_parts(sink, address),
+            )?
+            .map_err(|e| format!("{e:?}"))?
         }
         "punycode" => match encode_punycode(&text(value)?) {
             Ok(written) => written,
@@ -847,6 +1215,22 @@ fn write(format: &str, value: &Value) -> Result<Result<String, String>, String> 
         "uri-template-expansion" => return expansion(value),
         other => return Err(format!("is a value of {other}, which no writer writes")),
     }))
+}
+
+/// A network's text as `Display` writes it, host bits and all, which the format of no option
+/// writes too where the network has none, and refuses for its host bits where it has some.
+fn network_written(
+    displayed: &str,
+    zero: bool,
+    format: Result<String, NetworkParserError>,
+) -> Result<String, String> {
+    match format {
+        Ok(written) if zero && written == displayed => Ok(written),
+        Err(NetworkParserError::HostBits { .. }) if !zero => Ok(displayed.to_owned()),
+        other => Err(format!(
+            "the format writes {other:?}, and Display {displayed:?}"
+        )),
+    }
 }
 
 fn variable(value: &Value) -> Result<ltr8_internet::Value, String> {
@@ -997,6 +1381,9 @@ fn judge(case: &Case) -> Result<Asking, String> {
     if let Said::Constraint(name) = &expected {
         (engine.value)(&text, name)?;
     }
+    if let Answer::Accepted(_, written) = &case.answer {
+        (engine.accepted)(&text, written.as_deref())?;
+    }
     Ok(Asking::Asked)
 }
 
@@ -1128,6 +1515,7 @@ fn the_port_answers_every_case() {
     let mut failures = Vec::new();
     let (mut lone, mut not_unicode, mut other_family, mut octets, mut unspeakable) =
         (0, 0, 0, 0, 0);
+    let mut not_unicode_alone = 0;
     let mut skipped = 0;
     let mut families: BTreeMap<String, usize> = BTreeMap::new();
     let mut formats: BTreeMap<String, usize> = BTreeMap::new();
@@ -1150,6 +1538,7 @@ fn the_port_answers_every_case() {
         }
         lone += usize::from(holds_lone);
         not_unicode += usize::from(is_not_unicode);
+        not_unicode_alone += usize::from(is_not_unicode && !holds_lone);
         if matches!(case.asked, Asked::Octets(_)) {
             octets += 1;
         }
@@ -1170,9 +1559,10 @@ fn the_port_answers_every_case() {
     let ran = suite.cases.len() - skipped;
     println!(
         "{} files, {ran} cases run, {} passed, {skipped} skipped for the capabilities \
-         lone_surrogates ({lone}), NOT_UNICODE ({not_unicode}) and other_family_network \
-         ({other_family}), {} faults; {unspeakable} of those run state an option that its type \
-         cannot hold; octets {octets}, TOO_LONG {too_long}, PREFIX_OF_COMPOSITE {prefix_of_composite}",
+         lone_surrogates ({lone}, the {not_unicode} of NOT_UNICODE among them) and \
+         other_family_network ({other_family}), {} faults; {unspeakable} of those run state an \
+         option that its type cannot hold; octets {octets}, TOO_LONG {too_long}, \
+         PREFIX_OF_COMPOSITE {prefix_of_composite}",
         suite.files,
         ran - failures.len(),
         suite.faults.len()
@@ -1216,6 +1606,13 @@ fn the_port_answers_every_case() {
     assert_eq!(
         not_unicode, 5,
         "the declaration of NOT_UNICODE marks the cases it skips"
+    );
+    // The line names the cases of NOT_UNICODE within those of lone_surrogates, so that its figures
+    // sum to the cases skipped; a case of the one outside the other would make the line untrue.
+    assert_eq!(
+        (not_unicode_alone, lone + other_family),
+        (0, skipped),
+        "each case of NOT_UNICODE holds a lone surrogate"
     );
     assert_eq!(
         other_family, 14,

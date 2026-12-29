@@ -7,8 +7,9 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use ltr8_internet::{
-    HostName, HostPort, Ipv4Network, Ipv6Network, Iri, Mailbox, UriTemplate, Value,
-    decode_punycode, encode_punycode, eui48_text, parse_eui48, parse_ipv4, parse_ipv6,
+    EuiFormat, Host, HostName, HostPort, Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat,
+    Ipv6AddressFormat, Ipv6Network, Ipv6NetworkFormat, Iri, Mailbox, UriTemplate, Value,
+    decode_punycode, encode_punycode,
 };
 
 thread_local! {
@@ -124,12 +125,26 @@ fn a_kept_text_is_one_allocation_of_exactly_its_size() {
 /// text is of a format, and so does a refusal.
 #[test]
 fn what_is_held_in_the_value_or_only_asked_allocates_nothing() {
+    let within = Ipv4AddressFormat::builder()
+        .within(&[Ipv4Network::parse("10.0.0.0/8").unwrap()])
+        .build()
+        .unwrap();
     let (_, count) = counted(|| {
-        let _ = parse_ipv4("1.2.3.4").unwrap();
-        let _ = parse_ipv6("2001:db8::1").unwrap();
+        let _ = Ipv4AddressFormat::STANDARD.read("1.2.3.4").unwrap();
+        let _ = Ipv6AddressFormat::STANDARD.read("2001:db8::1").unwrap();
         let _ = Ipv4Network::parse("10.0.0.0/8").unwrap();
         let _ = Ipv6Network::parse("::/0").unwrap();
-        let _ = parse_eui48("00-00-00-00-00-00").unwrap();
+        let _ = Ipv4NetworkFormat::STANDARD.read("10.0.0.0/8").unwrap();
+        let _ = Ipv6NetworkFormat::STANDARD.read_value("::/0", |bits, length| (bits, length));
+        let _ = EuiFormat::STANDARD.read_u64("00-00-00-00-00-00").unwrap();
+        let _ = EuiFormat::STANDARD.read_str("00-00-00-00-00-00").unwrap();
+        assert!(within.read("10.1.2.3").is_ok());
+        assert!(within.read("11.1.2.3").is_err());
+        assert!(!within.is_writable(std::net::Ipv4Addr::LOCALHOST));
+        assert!(Ipv4NetworkFormat::STANDARD.read("10.0.0.1/8").is_err());
+        assert!(!Ipv4NetworkFormat::STANDARD.is_writable_parts(0, 33));
+        assert!(!EuiFormat::STANDARD.is_writable_parts(u64::MAX));
+        assert!(EuiFormat::STANDARD.try_read("00").is_none());
     });
     assert_eq!(count, (0, 0, 0));
     let texts = [
@@ -186,8 +201,9 @@ fn what_is_held_in_the_value_or_only_asked_allocates_nothing() {
             assert!(HostPort::parse(text).is_err(), "{text}");
         }
         assert!(decode_punycode("\u{e9}").is_err());
-        assert!(parse_ipv4("1.2.3").is_err());
-        assert!(parse_eui48("00").is_err());
+        assert!(Ipv4AddressFormat::STANDARD.read("1.2.3").is_err());
+        assert!(EuiFormat::STANDARD.read_u64("00").is_err());
+        assert!(EuiFormat::STANDARD.read("00").is_err());
     });
     assert_eq!(count, (0, 0, 0));
 }
@@ -224,10 +240,40 @@ fn a_text_that_is_written_is_kept_at_its_size() {
     let _ = count;
     let (_, count) = counted(|| template.expand(|_| None).unwrap());
     assert_eq!(count, (0, 0, 0));
-    // The text of a network, an EUI and an Punycode label, each made at its size.
-    let (text, count) = counted(|| eui48_text(&[0, 0, 0x5e, 0, 0x53, 0]));
-    assert_eq!(text.len(), 17);
+    // A write of an address, a network and an EUI reserves what it appends, once, and a sink of
+    // room enough takes it with no allocation; their octets are made at their size.
+    let (text, count) = counted(|| {
+        let mut text = String::new();
+        EuiFormat::STANDARD
+            .write_parts(&mut text, 0x5E00_5300)
+            .unwrap();
+        text
+    });
+    assert_eq!(text, "00-00-5E-00-53-00");
     assert_eq!(count, (1, 0, 17));
+    let mut room = String::with_capacity(128);
+    let (_, count) = counted(|| {
+        EuiFormat::STANDARD.write_parts(&mut room, 0).unwrap();
+        Ipv4AddressFormat::STANDARD
+            .write(&mut room, std::net::Ipv4Addr::BROADCAST)
+            .unwrap();
+        Ipv6NetworkFormat::STANDARD
+            .write_parts(&mut room, u128::MAX, 128)
+            .unwrap();
+        assert!(
+            EuiFormat::STANDARD
+                .write_parts(&mut room, u64::MAX)
+                .is_err()
+        );
+    });
+    assert_eq!(count, (0, 0, 0));
+    assert_eq!(
+        room,
+        "00-00-00-00-00-00255.255.255.255ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff/128"
+    );
+    let (octets, count) = counted(|| EuiFormat::STANDARD.read("00-00-5E-00-53-00"));
+    assert_eq!(octets.unwrap(), [0, 0, 0x5E, 0, 0x53, 0]);
+    assert_eq!(count, (1, 0, 6));
     let (text, count) = counted(|| encode_punycode("\u{644}\u{64a}\u{647}"));
     let text = text.unwrap();
     assert_eq!(text.capacity(), text.len());
@@ -235,4 +281,242 @@ fn a_text_that_is_written_is_kept_at_its_size() {
     let (text, count) = counted(|| decode_punycode("egbpdaj6bu4bxfgehfvwxn"));
     assert_eq!(text.unwrap().capacity(), 34);
     assert_eq!(count, (1, 0, 34));
+}
+
+/// A generator of numbers, which is the same in every run.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, bound: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % bound as u64) as usize
+    }
+}
+
+/// Texts of the pieces that addresses, networks and EUIs are made of, and of characters beyond
+/// them: one of ASCII, two octets, three, four, and an octet of no character.
+fn generated(random: &mut Random) -> Vec<u8> {
+    const PIECES: [&[u8]; 24] = [
+        b"0",
+        b"1",
+        b"9",
+        b"a",
+        b"F",
+        b"00",
+        b"ff",
+        b"255",
+        b"256",
+        b"10",
+        b".",
+        b".",
+        b":",
+        b"::",
+        b"-",
+        b"/",
+        b"/8",
+        b"/24",
+        b"/64",
+        b"/129",
+        "\u{e9}".as_bytes(),
+        "\u{3000}".as_bytes(),
+        "\u{10000}".as_bytes(),
+        b"\xff",
+    ];
+    let mut text = Vec::new();
+    for _ in 0..random.below(24) {
+        text.extend_from_slice(PIECES[random.below(PIECES.len())]);
+    }
+    text
+}
+
+/// The text of an address, a network or an EUI, of 10.0.0.0/8 and 2001:db8::/32 often, and a
+/// piece put in it at times.
+fn spelled(random: &mut Random) -> Vec<u8> {
+    let mut wide = || {
+        let mut bits = 0u128;
+        for _ in 0..8 {
+            bits = (bits << 16) | random.below(1 << 16) as u128;
+        }
+        bits
+    };
+    let bits = wide();
+    let mut text = match random.below(6) {
+        0 => std::net::Ipv4Addr::from(bits as u32).to_string(),
+        1 => std::net::Ipv4Addr::from(0x0A00_0000 | (bits as u32 & 0xFF_FFFF)).to_string(),
+        2 => std::net::Ipv6Addr::from(bits).to_string(),
+        3 => std::net::Ipv6Addr::from((0x2001_0DB8 << 96) | (bits & (u128::MAX >> 32))).to_string(),
+        4 => std::net::Ipv6Addr::from(bits & !(u128::MAX >> 64)).to_string(),
+        _ => (0..6)
+            .map(|at| format!("{:02X}", (bits >> (8 * at)) as u8))
+            .collect::<Vec<_>>()
+            .join("-"),
+    };
+    if random.below(2) == 0 {
+        let length = random.below(130);
+        text = format!("{text}/{length}");
+    }
+    let mut text = text.into_bytes();
+    if random.below(4) == 0 {
+        let piece = generated(random);
+        let at = random.below(text.len() + 1);
+        text.splice(at..at, piece.into_iter().take(2));
+    }
+    text
+}
+
+/// Each check answers as its read or its write does, over generated texts and the values read of
+/// them, and allocates nothing, whether the answer is yes or no.
+#[test]
+fn a_check_answers_as_the_read_and_allocates_nothing() {
+    let within = Ipv4AddressFormat::builder()
+        .within(&[Ipv4Network::parse("10.0.0.0/8").unwrap()])
+        .excluding(&[Ipv4Network::parse("10.9.0.0/16").unwrap()])
+        .build()
+        .unwrap();
+    let six = Ipv6AddressFormat::builder()
+        .excluding(&[Ipv6Network::parse("2001:db8::/32").unwrap()])
+        .build()
+        .unwrap();
+    let net4 = Ipv4NetworkFormat::builder()
+        .min_prefix(8)
+        .max_prefix(24)
+        .within(&[Ipv4Network::parse("10.0.0.0/8").unwrap()])
+        .build()
+        .unwrap();
+    let net6 = Ipv6NetworkFormat::builder()
+        .max_prefix(64)
+        .excluding(&[Ipv6Network::parse("2001:db8::/32").unwrap()])
+        .build()
+        .unwrap();
+    let mut random = Random(0x2545_F491_4F6C_DD1D);
+    let mut answered = [0usize; 2];
+    for round in 0..100_000 {
+        let text = if round % 2 == 0 {
+            generated(&mut random)
+        } else {
+            spelled(&mut random)
+        };
+        let text = text.as_slice();
+        macro_rules! checked {
+            ($wide:expr, $($format:expr),+) => {$(
+                let read = $format.read(text);
+                let (valid, count) = counted(|| $format.is_valid(text));
+                assert_eq!((valid, count), (read.is_ok(), (0, 0, 0)), "{text:?}");
+                let (_, count) = counted(|| $format.try_read(text));
+                assert_eq!(count, (0, 0, 0), "{text:?}");
+                let (_, count) = counted(|| $format.try_read_str(text));
+                assert_eq!(count, (0, 0, 0), "{text:?}");
+                if let Ok(given) = core::str::from_utf8(text) {
+                    let (writable, count) = counted(|| $format.is_writable_str(given));
+                    assert_eq!((writable, count), (read.is_ok(), (0, 0, 0)), "{text:?}");
+                }
+                if let Ok(value) = $wide.read(text) {
+                    let (writable, count) = counted(|| $format.is_writable(value));
+                    assert_eq!((writable, count), (read.is_ok(), (0, 0, 0)), "{text:?}");
+                }
+                answered[usize::from(read.is_ok())] += 1;
+            )+};
+        }
+        checked!(
+            Ipv4AddressFormat::STANDARD,
+            Ipv4AddressFormat::STANDARD,
+            within
+        );
+        checked!(
+            Ipv6AddressFormat::STANDARD,
+            Ipv6AddressFormat::STANDARD,
+            six
+        );
+        checked!(
+            Ipv4NetworkFormat::STANDARD,
+            Ipv4NetworkFormat::STANDARD,
+            net4
+        );
+        checked!(
+            Ipv6NetworkFormat::STANDARD,
+            Ipv6NetworkFormat::STANDARD,
+            net6
+        );
+        let (valid, count) = counted(|| EuiFormat::STANDARD.is_valid(text));
+        assert_eq!(
+            (valid, count),
+            (EuiFormat::STANDARD.read_u64(text).is_ok(), (0, 0, 0))
+        );
+    }
+    // The texts read and refused, which a change to the generator has to keep.
+    assert_eq!(answered, [772_118, 27_882]);
+}
+
+/// The one allocation of a check, a quiet read or a refusal: a label that NFC's quick check leaves
+/// open, as one holding U+0301 is, and that holds a run of combining marks, counted after
+/// canonical decomposition, of four or more before another character of the label, or of five or
+/// more at its end. The NFC check is the released ltr8-unicode-identifier's, which allocates for
+/// such a run; when it stops, this test fails, and the exception is taken out of the documents.
+/// Each case that allocates stands beside one that does not.
+#[test]
+fn a_run_of_combining_marks_is_the_one_allocation_of_a_check() {
+    let marks = |mark: &str, count| mark.repeat(count);
+    let cases = [
+        (
+            "four U+0301 before a letter",
+            format!("x{}y", marks("\u{301}", 4)),
+            true,
+        ),
+        (
+            "three U+0301 before a letter",
+            format!("x{}y", marks("\u{301}", 3)),
+            false,
+        ),
+        (
+            "five U+0301 at the label's end",
+            format!("x{}", marks("\u{301}", 5)),
+            true,
+        ),
+        (
+            "four U+0301 at the label's end",
+            format!("x{}", marks("\u{301}", 4)),
+            false,
+        ),
+        (
+            "U+1E17 and two U+0301 before a letter",
+            format!("\u{1e17}{}y", marks("\u{301}", 2)),
+            true,
+        ),
+        (
+            "U+1E17 and one U+0301 before a letter",
+            format!("\u{1e17}{}y", marks("\u{301}", 1)),
+            false,
+        ),
+        (
+            "four U+0316 in a label of U+0301",
+            format!("x{}y\u{301}", marks("\u{316}", 4)),
+            true,
+        ),
+        (
+            "six U+0316, which the quick check settles",
+            format!("x{}y", marks("\u{316}", 6)),
+            false,
+        ),
+    ];
+    for (name, label, allocates) in cases {
+        let name_text = format!("{label}.example");
+        let with_port = format!("{name_text}:80");
+        let calls: [(&str, &dyn Fn()); 3] = [
+            ("a host name's is_valid", &|| {
+                let _ = HostName::is_valid(name_text.as_str());
+            }),
+            ("a host's is_valid", &|| {
+                let _ = Host::is_valid(name_text.as_str());
+            }),
+            ("a host and port's is_valid", &|| {
+                let _ = HostPort::is_valid(with_port.as_str());
+            }),
+        ];
+        for (call, run) in calls {
+            let (_, count) = counted(run);
+            assert_eq!(count.0 + count.1 > 0, allocates, "{name}, {call}");
+        }
+    }
 }

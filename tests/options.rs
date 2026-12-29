@@ -1,11 +1,11 @@
-//! Parsers made of the same options, once resolved, are equal, and equal parsers answer every text
-//! alike. An option given at its default is held as one left out.
+//! Formats and parsers made of the same options, once resolved, are equal, and equal ones answer
+//! every text alike. An option given at its default is held as one left out.
 
 use std::collections::HashSet;
 
 use ltr8_internet::{
-    HostNameParser, HostPortParser, Ipv4AddressParser, Ipv4Network, Ipv4NetworkParser,
-    Ipv6AddressParser, Ipv6Network, Ipv6NetworkParser, IriParser, MailboxParser, UriTemplateParser,
+    HostNameParser, HostPortParser, Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat,
+    Ipv6AddressFormat, Ipv6Network, Ipv6NetworkFormat, IriParser, MailboxParser, UriTemplateParser,
 };
 
 fn v4(text: &str) -> Ipv4Network {
@@ -38,7 +38,7 @@ fn same<T: PartialEq + std::hash::Hash + std::fmt::Debug>(
 }
 
 #[test]
-fn address_parsers_made_of_the_same_networks_are_equal_however_they_are_written() {
+fn address_formats_made_of_the_same_networks_are_equal_however_they_are_written() {
     let texts = [
         "10.0.0.0",
         "10.1.2.3",
@@ -47,18 +47,18 @@ fn address_parsers_made_of_the_same_networks_are_equal_however_they_are_written(
         "172.16.0.1",
         "x",
     ];
-    let answer = |parser: &Ipv4AddressParser, text: &str| format!("{:?}", parser.parse(text));
-    let a = Ipv4AddressParser::builder()
+    let answer = |format: &Ipv4AddressFormat, text: &str| format!("{:?}", format.read(text));
+    let a = Ipv4AddressFormat::builder()
         .within(&[v4("10.0.0.0/8"), v4("192.168.0.0/16")])
         .build()
         .unwrap();
     // The other order, a repeat, a network the other holds, host bits that mean nothing, and a
     // list that is split into the networks that make it.
-    let b = Ipv4AddressParser::builder()
+    let b = Ipv4AddressFormat::builder()
         .within(&[v4("192.168.0.0/16"), v4("10.0.0.0/8"), v4("10.0.0.0/8")])
         .build()
         .unwrap();
-    let c = Ipv4AddressParser::builder()
+    let c = Ipv4AddressFormat::builder()
         .within(&[v4("10.1.2.3/8"), v4("10.1.0.0/16"), v4("192.168.5.5/16")])
         .build()
         .unwrap();
@@ -68,22 +68,22 @@ fn address_parsers_made_of_the_same_networks_are_equal_however_they_are_written(
     // is one list however it is cut.
     let halves = v4("10.0.0.0/8").halves().unwrap();
     let quarter = halves.1.halves().unwrap();
-    let d = Ipv4AddressParser::builder()
+    let d = Ipv4AddressFormat::builder()
         .within(&[halves.0, quarter.0, quarter.1, v4("192.168.0.0/16")])
         .build()
         .unwrap();
     same(&a, &d, answer, &texts);
     // The halves of a network that has two a level up are not joined to a neighbour's.
-    let apart = Ipv4AddressParser::builder()
+    let apart = Ipv4AddressFormat::builder()
         .within(&[v4("10.0.0.0/9"), v4("10.128.0.0/9"), v4("192.168.0.0/16")])
         .build()
         .unwrap();
     same(&a, &apart, answer, &texts);
-    let odd = Ipv4AddressParser::builder()
+    let odd = Ipv4AddressFormat::builder()
         .within(&[v4("10.128.0.0/9"), v4("11.0.0.0/9")])
         .build()
         .unwrap();
-    let whole = Ipv4AddressParser::builder()
+    let whole = Ipv4AddressFormat::builder()
         .within(&[v4("10.128.0.0/8")])
         .build()
         .unwrap();
@@ -94,13 +94,13 @@ fn address_parsers_made_of_the_same_networks_are_equal_however_they_are_written(
     assert!(odd.is_valid("11.1.0.0") && !whole.is_valid("11.1.0.0"));
     assert!(!odd.is_valid("10.1.0.0") && whole.is_valid("10.1.0.0"));
     // `excluding` empty is one left out; a list of one network twice is the one.
-    let none = Ipv4AddressParser::builder().excluding(&[]).build().unwrap();
-    same(&none, &Ipv4AddressParser::ANY, answer, &texts);
-    let once = Ipv4AddressParser::builder()
+    let none = Ipv4AddressFormat::builder().excluding(&[]).build().unwrap();
+    same(&none, &Ipv4AddressFormat::STANDARD, answer, &texts);
+    let once = Ipv4AddressFormat::builder()
         .excluding(&[v4("10.0.0.0/8")])
         .build()
         .unwrap();
-    let twice = Ipv4AddressParser::builder()
+    let twice = Ipv4AddressFormat::builder()
         .excluding(&[v4("10.0.0.0/8"), v4("10.0.0.0/8")])
         .build()
         .unwrap();
@@ -108,30 +108,30 @@ fn address_parsers_made_of_the_same_networks_are_equal_however_they_are_written(
     // Different options are different parsers.
     assert_ne!(a, once);
     assert_ne!(
-        Ipv4AddressParser::builder()
+        Ipv4AddressFormat::builder()
             .within(&[v4("10.0.0.0/8")])
             .build()
             .unwrap(),
-        Ipv4AddressParser::builder()
+        Ipv4AddressFormat::builder()
             .excluding(&[v4("10.0.0.0/8")])
             .build()
             .unwrap()
     );
     // A setter that is called twice keeps the second.
-    let second = Ipv4AddressParser::builder()
+    let second = Ipv4AddressFormat::builder()
         .within(&[v4("1.0.0.0/8")])
         .within(&[v4("10.0.0.0/8"), v4("192.168.0.0/16")])
         .build()
         .unwrap();
     same(&a, &second, answer, &texts);
-    assert!(Ipv4AddressParser::builder().within(&[]).build().is_err());
+    assert!(Ipv4AddressFormat::builder().within(&[]).build().is_err());
     // IPv6 as well.
-    let answer6 = |parser: &Ipv6AddressParser, text: &str| format!("{:?}", parser.parse(text));
-    let a6 = Ipv6AddressParser::builder()
+    let answer6 = |format: &Ipv6AddressFormat, text: &str| format!("{:?}", format.read(text));
+    let a6 = Ipv6AddressFormat::builder()
         .within(&[v6("2001:db8::/32"), v6("fe80::/10")])
         .build()
         .unwrap();
-    let b6 = Ipv6AddressParser::builder()
+    let b6 = Ipv6AddressFormat::builder()
         .within(&[
             v6("fe80::1/10"),
             v6("2001:db8::1/32"),
@@ -148,7 +148,7 @@ fn address_parsers_made_of_the_same_networks_are_equal_however_they_are_written(
 }
 
 #[test]
-fn network_parsers_hold_a_default_as_an_option_left_out() {
+fn network_formats_hold_a_default_as_an_option_left_out() {
     let texts = [
         "10.0.0.0/8",
         "10.0.0.0/0",
@@ -157,60 +157,60 @@ fn network_parsers_hold_a_default_as_an_option_left_out() {
         "192.168.0.0/16",
         "x",
     ];
-    let answer = |parser: &Ipv4NetworkParser, text: &str| format!("{:?}", parser.parse(text));
-    let any = Ipv4NetworkParser::builder().build().unwrap();
-    assert_eq!(any, Ipv4NetworkParser::ANY);
+    let answer = |format: &Ipv4NetworkFormat, text: &str| format!("{:?}", format.read(text));
+    let any = Ipv4NetworkFormat::builder().build().unwrap();
+    assert_eq!(any, Ipv4NetworkFormat::STANDARD);
     // 0 is the least a prefix length is, and 32 the greatest.
-    let defaults = Ipv4NetworkParser::builder()
+    let defaults = Ipv4NetworkFormat::builder()
         .min_prefix(0)
         .max_prefix(32)
         .excluding(&[])
         .build()
         .unwrap();
     same(&any, &defaults, answer, &texts);
-    let set = Ipv4NetworkParser::builder().min_prefix(8).build().unwrap();
+    let set = Ipv4NetworkFormat::builder().min_prefix(8).build().unwrap();
     assert_ne!(any, set);
-    let a = Ipv4NetworkParser::builder()
+    let a = Ipv4NetworkFormat::builder()
         .within(&[v4("10.0.0.0/8"), v4("10.1.0.0/16")])
         .max_prefix(24)
         .build()
         .unwrap();
-    let b = Ipv4NetworkParser::builder()
+    let b = Ipv4NetworkFormat::builder()
         .max_prefix(24)
         .within(&[v4("10.9.9.9/8")])
         .build()
         .unwrap();
     same(&a, &b, answer, &texts);
-    let a6 = Ipv6NetworkParser::builder()
+    let a6 = Ipv6NetworkFormat::builder()
         .max_prefix(128)
         .min_prefix(0)
         .build()
         .unwrap();
-    assert_eq!(a6, Ipv6NetworkParser::ANY);
+    assert_eq!(a6, Ipv6NetworkFormat::STANDARD);
     // A bound outside the width, and bounds that cross, make no parser.
-    assert!(Ipv4NetworkParser::builder().min_prefix(33).build().is_err());
-    assert!(Ipv4NetworkParser::builder().max_prefix(33).build().is_err());
+    assert!(Ipv4NetworkFormat::builder().min_prefix(33).build().is_err());
+    assert!(Ipv4NetworkFormat::builder().max_prefix(33).build().is_err());
     assert!(
-        Ipv6NetworkParser::builder()
+        Ipv6NetworkFormat::builder()
             .max_prefix(129)
             .build()
             .is_err()
     );
     assert!(
-        Ipv4NetworkParser::builder()
+        Ipv4NetworkFormat::builder()
             .min_prefix(9)
             .max_prefix(8)
             .build()
             .is_err()
     );
     assert!(
-        Ipv4NetworkParser::builder()
+        Ipv4NetworkFormat::builder()
             .min_prefix(8)
             .max_prefix(8)
             .build()
             .is_ok()
     );
-    assert!(Ipv4NetworkParser::builder().within(&[]).build().is_err());
+    assert!(Ipv4NetworkFormat::builder().within(&[]).build().is_err());
 }
 
 #[test]
@@ -356,23 +356,23 @@ fn a_parser_of_no_list_is_made_in_a_static() {
 #[test]
 fn the_halves_of_a_network_are_the_network_where_the_option_asks_for_overlap_or_an_address() {
     let halves = v4("10.0.0.0/8").halves().unwrap();
-    let within = Ipv4NetworkParser::builder()
+    let within = Ipv4NetworkFormat::builder()
         .within(&[halves.0, halves.1])
         .build()
         .unwrap();
     assert!(!within.is_valid("10.0.0.0/8"));
     assert!(within.is_valid("10.0.0.0/9") && within.is_valid("10.200.0.0/16"));
-    let whole = Ipv4NetworkParser::builder()
+    let whole = Ipv4NetworkFormat::builder()
         .within(&[v4("10.0.0.0/8")])
         .build()
         .unwrap();
     assert!(whole.is_valid("10.0.0.0/8"));
     assert_ne!(within, whole);
-    let excluding = Ipv4NetworkParser::builder()
+    let excluding = Ipv4NetworkFormat::builder()
         .excluding(&[halves.0, halves.1])
         .build()
         .unwrap();
-    let excluding_whole = Ipv4NetworkParser::builder()
+    let excluding_whole = Ipv4NetworkFormat::builder()
         .excluding(&[v4("10.0.0.0/8")])
         .build()
         .unwrap();
@@ -399,10 +399,10 @@ fn a_network_that_another_holds_is_dropped_whichever_starts_with_it() {
         [v4("10.0.0.0/16"), v4("10.0.0.0/8")],
         [v4("10.0.0.0/8"), v4("10.0.0.0/16")],
     ] {
-        let parser = Ipv4AddressParser::builder().within(&list).build().unwrap();
+        let parser = Ipv4AddressFormat::builder().within(&list).build().unwrap();
         assert!(parser.is_valid("10.200.0.1"));
         assert!(!parser.is_valid("11.0.0.1"));
-        let wide = Ipv4AddressParser::builder()
+        let wide = Ipv4AddressFormat::builder()
             .within(&[v4("10.0.0.0/8")])
             .build()
             .unwrap();

@@ -9,8 +9,9 @@ use core::fmt::{self, Write as _};
 use core::net::{Ipv4Addr, Ipv6Addr};
 use core::str::FromStr;
 
-use crate::address::{AddressReason, scan_ipv4, scan_ipv6};
-use crate::error::{BuildError, code_enum, refusal_error};
+use crate::address::{AddressReason, append_address, judged_str, scan_ipv4, scan_ipv6};
+use crate::error::{BuildError, UnwritableReason, at, code_enum};
+use crate::sink::Sink;
 use crate::text::Stack;
 
 code_enum! {
@@ -30,13 +31,12 @@ code_enum! {
 }
 
 code_enum! {
-    /// The option or the rule that a network breaks, in the order in which they are judged.
+    /// The option that a network breaks, in the order in which they are judged, after the rule
+    /// that its host bits are zero, which is [`NetworkParserError::HostBits`].
     NetworkConstraint, name, "option" {
-        /// A bit past the prefix is set. It is a rule of the parser and no option.
-        ZeroHostBits = "zero_host_bits" => "the network has a host bit set",
-        /// The prefix length is below `min_prefix`.
+        /// The prefix length is below `min_prefix`. A bound: [`NetworkParserError::Bound`].
         MinPrefix = "min_prefix" => "the prefix length is below min_prefix",
-        /// The prefix length is above `max_prefix`.
+        /// The prefix length is above `max_prefix`. A bound: [`NetworkParserError::Bound`].
         MaxPrefix = "max_prefix" => "the prefix length is above max_prefix",
         /// The network is a subnet of none of `within`.
         Within = "within" => "the network is a subnet of none of the networks of within",
@@ -45,35 +45,108 @@ code_enum! {
     }
 }
 
-refusal_error! {
-    option_only;
-    /// A text refused as a network, or a network that a parser's rule and options refuse.
+/// A text refused as a network, or a network that a format's rule and options refuse, or one it
+/// has no text for: what every read and write of an [`Ipv4NetworkFormat`] and an
+/// [`Ipv6NetworkFormat`] answers when it refuses.
+///
+/// It holds nothing of the text or of the network, so it is safe to log: a reason and an index,
+/// which bound and the bound, or which option. Every variant is `#[non_exhaustive]`, so that a
+/// member can be added to it, and a program cannot make one:
+///
+/// ```compile_fail,E0639
+/// use ltr8_internet::{NetworkParserError, NetworkReason};
+/// let _ = NetworkParserError::Syntax { reason: NetworkReason::Slash, index: 0 };
+/// ```
+///
+/// ```compile_fail,E0639
+/// use ltr8_internet::{NetworkConstraint, NetworkParserError};
+/// let _ = NetworkParserError::Constraint { constraint: NetworkConstraint::Within };
+/// ```
+///
+/// ```
+/// use ltr8_internet::{NetworkConstraint, NetworkParserError, NetworkReason};
+/// fn f(error: NetworkParserError) -> Option<(NetworkReason, usize)> {
+///     match error {
+///         NetworkParserError::Syntax { reason, index, .. } => Some((reason, index)),
+///         NetworkParserError::HostBits { .. } => None,
+///         NetworkParserError::Bound { constraint: NetworkConstraint::MinPrefix, .. } => None,
+///         NetworkParserError::Constraint { .. } => None,
+///         NetworkParserError::Unwritable { .. } => None,
+///         _ => None,
+///     }
+/// }
+/// ```
+///
+/// ```compile_fail,E0004
+/// use ltr8_internet::{NetworkParserError, NetworkReason};
+/// fn f(error: NetworkParserError) -> Option<(NetworkReason, usize)> {
+///     match error {
+///         NetworkParserError::Syntax { reason, index, .. } => Some((reason, index)),
+///         NetworkParserError::HostBits { .. } => None,
+///         NetworkParserError::Bound { .. } => None,
+///         NetworkParserError::Constraint { .. } => None,
+///         NetworkParserError::Unwritable { .. } => None,
+///     }
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum NetworkParserError {
+    /// The text is no network.
     ///
-    /// A refusal holds nothing of the text. Both variants are `#[non_exhaustive]`:
-    ///
-    /// ```compile_fail,E0639
-    /// use ltr8_internet::{NetworkParserError, NetworkReason};
-    /// let _ = NetworkParserError::Syntax { reason: NetworkReason::Slash, index: 0 };
-    /// ```
-    ///
-    /// ```compile_fail,E0639
-    /// use ltr8_internet::{NetworkConstraint, NetworkParserError};
-    /// let _ = NetworkParserError::Constraint { constraint: NetworkConstraint::Within };
-    /// ```
-    ///
-    /// ```
-    /// use ltr8_internet::{NetworkParserError, NetworkReason};
-    /// fn f(error: NetworkParserError) -> Option<(NetworkReason, usize)> {
-    ///     match error {
-    ///         NetworkParserError::Syntax { reason, index, .. } => Some((reason, index)),
-    ///         _ => None,
-    ///     }
-    /// }
-    /// ```
-    NetworkParserError, NetworkReason, NetworkConstraint, usize,
-    "The text is no network.",
-    "The text is a network that the parser's rule or options refuse."
+    /// A read gives it, and a write of a text (`write_str`), which judges the text as a read does.
+    /// A write of a network or of its parts never gives it.
+    #[non_exhaustive]
+    Syntax {
+        /// What is wrong.
+        reason: NetworkReason,
+        /// Where, in bytes from the start of the text given, which stands before a character.
+        index: usize,
+    },
+    /// A bit past the prefix is set, which a format refuses whatever its options: the rule
+    /// `zero_host_bits`, judged before every option.
+    #[non_exhaustive]
+    HostBits {},
+    /// The prefix length is outside a bound of the format: `min_prefix` or `max_prefix`.
+    #[non_exhaustive]
+    Bound {
+        /// Which bound: [`NetworkConstraint::MinPrefix`] or [`NetworkConstraint::MaxPrefix`].
+        constraint: NetworkConstraint,
+        /// The format's bound, in bits: its figure, and nothing of the text.
+        bound: u8,
+    },
+    /// The network is one that `within` or `excluding` refuses.
+    #[non_exhaustive]
+    Constraint {
+        /// Which option: [`NetworkConstraint::Within`] or [`NetworkConstraint::Excluding`].
+        constraint: NetworkConstraint,
+    },
+    /// Parts given to a write that make no network, and so have no text: a prefix length above
+    /// the width. Only a write of parts gives it; no read does, and no write of a network.
+    #[non_exhaustive]
+    Unwritable {
+        /// What is wrong: [`UnwritableReason::PrefixLength`].
+        reason: UnwritableReason,
+    },
 }
+
+impl fmt::Display for NetworkParserError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Syntax { reason, index } => {
+                write!(f, "{reason}")?;
+                at(f, *index)
+            }
+            Self::HostBits {} => f.write_str("the network has a host bit set"),
+            Self::Bound { constraint, .. } | Self::Constraint { constraint } => {
+                write!(f, "the {} option refuses it", constraint.name())
+            }
+            Self::Unwritable { reason } => write!(f, "{reason}"),
+        }
+    }
+}
+
+impl Error for NetworkParserError {}
 
 /// A prefix length above the width of the family.
 ///
@@ -198,12 +271,12 @@ fn syntax((reason, index): Fault) -> NetworkParserError {
 
 macro_rules! family {
     (
-        $network:ident, $parser:ident, $builder:ident, $address:ident, $int:ident, $width:literal,
+        $network:ident, $format:ident, $builder:ident, $address:ident, $int:ident, $width:literal,
         $family:literal, $scan:expr, $examples:literal
     ) => {
         #[doc = concat!("A network of ", $family, ": an address and a prefix length. Its host bits")]
         /// are kept as they were written, so `10.0.0.1/8` is a network that is not `10.0.0.0/8`,
-        /// and a parser holds a network to zero host bits where its caller wants that.
+        /// and a format holds a network to zero host bits where its caller wants that.
         ///
         /// Two networks are equal when their addresses and their prefix lengths are.
         ///
@@ -368,8 +441,8 @@ macro_rules! family {
             }
         }
 
-        #[doc = concat!("A reader of ", $family, " networks that holds them to zero host bits, and")]
-        /// whose options limit the prefix length and what is admitted.
+        #[doc = concat!("Reads and writes an ", $family, " network, held to zero host bits, under options")]
+        /// that limit the prefix length and what is admitted: one value for both directions.
         ///
         /// | Option | Admits |
         /// |---|---|
@@ -378,24 +451,31 @@ macro_rules! family {
         /// | `within` | a subnet of one of the networks, which are not empty |
         /// | `excluding` | a network that overlaps none of them |
         ///
-        /// The rule `zero_host_bits` is judged first, whatever the options, then each option in the
-        /// order of the table, and the first that is broken is named. Each option is unset until
-        /// it is given, and one given at its default is one left out. A list is a set: its
-        /// networks are held without host bits, in order and without one that another holds.
-        /// Options make no parser where a prefix bound is above the width, `min_prefix` is above
-        /// `max_prefix`, or `within` is empty.
+        /// The rule that the host bits are zero is judged first, whatever the options, as
+        /// [`NetworkParserError::HostBits`]; then the prefix bounds, as
+        /// [`NetworkParserError::Bound`]; then the lists, as [`NetworkParserError::Constraint`],
+        /// each in the order of the table, and the first that is broken is named. A write of a
+        /// network is held to the rule and the options as a read is. Each option is unset until it
+        /// is given, and one given at its default is one left out. A list is a set: its networks
+        /// are held without host bits, in order and without one that another holds. Options make
+        /// no format where a prefix bound is above the width, `min_prefix` is above `max_prefix`,
+        /// or `within` is empty.
         ///
-        /// Two parsers made of the same options, once resolved, are equal, and equal parsers
+        /// A write spells a network as its address's one spelling, `/` and the prefix length in
+        #[doc = concat!("decimal, as `Display` does. [`", stringify!($network), "::parse`] and `Display`, which")]
+        /// admit and write host bits, stay beside the format.
+        ///
+        /// Two formats made of the same options, once resolved, are equal, and equal formats
         /// answer every text alike.
         #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-        pub struct $parser {
+        pub struct $format {
             min_prefix: Option<u8>,
             max_prefix: Option<u8>,
             within: Option<Box<[$network]>>,
             excluding: Option<Box<[$network]>>,
         }
 
-        #[doc = concat!("The options of an [`", stringify!($parser), "`], set one at a time. A setter")]
+        #[doc = concat!("The options of an [`", stringify!($format), "`], set one at a time. A setter")]
         /// that is called twice keeps the second.
         #[derive(Debug, Clone, PartialEq, Eq)]
         #[must_use]
@@ -406,65 +486,242 @@ macro_rules! family {
             excluding: Option<Vec<$network>>,
         }
 
-        impl $parser {
-            /// The parser with no option set: it holds a network to zero host bits and to nothing
+        impl $format {
+            /// The format with no option set: it holds a network to zero host bits and to nothing
             /// more.
-            pub const ANY: Self = Self {
+            pub const STANDARD: Self = Self {
                 min_prefix: None,
                 max_prefix: None,
                 within: None,
                 excluding: None,
             };
 
-            /// Begins a parser whose options are set one at a time.
+            /// Begins a format whose options are set one at a time.
             pub const fn builder() -> $builder {
                 $builder { min_prefix: None, max_prefix: None, within: None, excluding: None }
             }
 
+            /// The least prefix length the format admits, in force: 0 where `min_prefix` is not
+            /// set.
+            #[must_use]
+            pub const fn min_prefix(&self) -> u8 {
+                match self.min_prefix {
+                    Some(length) => length,
+                    None => 0,
+                }
+            }
+
+            /// The greatest prefix length the format admits, in force: the width where
+            /// `max_prefix` is not set.
+            #[must_use]
+            pub const fn max_prefix(&self) -> u8 {
+                match self.max_prefix {
+                    Some(length) => length,
+                    None => $width,
+                }
+            }
+
+            /// The networks of `within`, as the format holds them: without host bits, in order and
+            /// without one that another holds. `None` where it is not set.
+            #[must_use]
+            pub fn within(&self) -> Option<&[$network]> {
+                self.within.as_deref()
+            }
+
+            /// The networks of `excluding`, held without host bits, in order, without one that
+            /// another holds and with two halves of a network as the network. `None` where it is
+            /// not set or is empty.
+            #[must_use]
+            pub fn excluding(&self) -> Option<&[$network]> {
+                self.excluding.as_deref()
+            }
+
+            fn judge(&self, t: &[u8]) -> Result<$network, NetworkParserError> {
+                let network = $network::parse(t)?;
+                self.held(&network)?;
+                Ok(network)
+            }
+
+            /// Holds a network to the rule and to the options, in their order.
+            fn held(&self, network: &$network) -> Result<(), NetworkParserError> {
+                if !network.host_bits_are_zero() {
+                    return Err(NetworkParserError::HostBits {});
+                }
+                if let Some(least) = self.min_prefix.filter(|&least| network.length < least) {
+                    return Err(NetworkParserError::Bound {
+                        constraint: NetworkConstraint::MinPrefix,
+                        bound: least,
+                    });
+                }
+                if let Some(most) = self.max_prefix.filter(|&most| network.length > most) {
+                    return Err(NetworkParserError::Bound {
+                        constraint: NetworkConstraint::MaxPrefix,
+                        bound: most,
+                    });
+                }
+                let constraint = if self.within.as_ref().is_some_and(|within| !inside_network(within, network)) {
+                    NetworkConstraint::Within
+                } else if self.excluding.as_ref().is_some_and(|excluding| overlaps_any(excluding, network)) {
+                    NetworkConstraint::Excluding
+                } else {
+                    return Ok(());
+                };
+                Err(NetworkParserError::Constraint { constraint })
+            }
+
             /// Reads the text to a network.
+            ///
+            /// A text is anything that gives its bytes, and an index counts bytes from the start of
+            /// the text given, a slice of a larger one among them.
             ///
             /// # Errors
             ///
-            /// The text is no network, or it is one that the rule or the options refuse.
-            pub fn parse<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<$network, NetworkParserError> {
-                let network = $network::parse(text)?;
-                match self.violation(&network) {
-                    Some(constraint) => Err(NetworkParserError::Constraint {
-                constraint,
-            }),
-                    None => Ok(network),
-                }
+            /// The text is no network, with the [`NetworkReason`] and its index, or it is one that
+            /// the rule or the options refuse.
+            pub fn read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<$network, NetworkParserError> {
+                self.judge(text.as_ref())
             }
 
-            /// Whether the text is one that [`parse`](Self::parse) reads.
+            /// What [`read`](Self::read) answers, or `None` where it refuses.
+            #[must_use]
+            pub fn try_read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Option<$network> {
+                self.judge(text.as_ref()).ok()
+            }
+
+            /// Reads the text and answers it as it was given, borrowed: a text that
+            /// [`read`](Self::read) reads, refused where `read` refuses it, with the same error.
+            ///
+            /// # Errors
+            ///
+            /// Those of [`read`](Self::read).
+            pub fn read_str<'t, T: AsRef<[u8]> + ?Sized>(
+                &self,
+                text: &'t T,
+            ) -> Result<&'t str, NetworkParserError> {
+                let text = text.as_ref();
+                self.judge(text)?;
+                Ok(judged_str(text))
+            }
+
+            /// What [`read_str`](Self::read_str) answers, or `None` where it refuses.
+            #[must_use]
+            pub fn try_read_str<'t, T: AsRef<[u8]> + ?Sized>(&self, text: &'t T) -> Option<&'t str> {
+                let text = text.as_ref();
+                self.judge(text).ok()?;
+                Some(judged_str(text))
+            }
+
+            #[doc = concat!("Reads the text and answers what the caller's function makes of the address's")]
+            #[doc = concat!("bits, a `", stringify!($int), "` the first octet the highest, and the prefix")]
+            /// length. The function is called once, after the text is judged by the rule and every
+            /// option, and never for a text refused.
+            ///
+            /// # Errors
+            ///
+            /// Those of [`read`](Self::read).
+            pub fn read_value<V, T: AsRef<[u8]> + ?Sized>(
+                &self,
+                text: &T,
+                value: impl FnOnce($int, u8) -> V,
+            ) -> Result<V, NetworkParserError> {
+                self.judge(text.as_ref())
+                    .map(|network| value($int::from(network.address), network.length))
+            }
+
+            /// What [`read_value`](Self::read_value) answers, or `None` where it refuses. It calls
+            /// the function only for a text it reads.
+            pub fn try_read_value<V, T: AsRef<[u8]> + ?Sized>(
+                &self,
+                text: &T,
+                value: impl FnOnce($int, u8) -> V,
+            ) -> Option<V> {
+                self.try_read(text)
+                    .map(|network| value($int::from(network.address), network.length))
+            }
+
+            /// Whether [`read`](Self::read) reads the text. It makes no error and allocates
+            /// nothing.
             #[must_use]
             pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
-                self.parse(text).is_ok()
+                self.judge(text.as_ref()).is_ok()
             }
 
-            /// The rule or the option that a network breaks, or none.
+            /// Appends the network as its address's one spelling, `/` and the prefix length, which
+            /// the format's [`read`](Self::read) gives back as an equal network.
+            ///
+            /// # Errors
+            ///
+            /// The rule or the options refuse the network, as a read of it refuses it. Nothing is
+            /// appended.
+            pub fn write<S: Sink>(&self, sink: &mut S, network: $network) -> Result<(), NetworkParserError> {
+                self.held(&network)?;
+                append_address(sink, network.address);
+                sink.append_ascii(b'/');
+                let mut digits = Stack::<3>::new();
+                let _ = write!(digits, "{}", network.length);
+                sink.append(digits.as_str());
+                Ok(())
+            }
+
+            /// Appends the network of these bits and this prefix length, as
+            /// [`write`](Self::write) appends it, so that what [`read_value`](Self::read_value)
+            /// hands goes both ways.
+            ///
+            /// # Errors
+            ///
+            #[doc = concat!("The prefix length is above ", stringify!($width), ", which no network")]
+            /// holds: [`NetworkParserError::Unwritable`] with [`UnwritableReason::PrefixLength`].
+            /// Then those of [`write`](Self::write). Nothing is appended.
+            pub fn write_parts<S: Sink>(
+                &self,
+                sink: &mut S,
+                bits: $int,
+                prefix_length: u8,
+            ) -> Result<(), NetworkParserError> {
+                let network = $network::new($address::from(bits), prefix_length).map_err(|_| {
+                    NetworkParserError::Unwritable { reason: UnwritableReason::PrefixLength }
+                })?;
+                self.write(sink, network)
+            }
+
+            /// Appends the text as it is, where [`read_str`](Self::read_str) reads it, so that a
+            /// text read and written goes both ways unchanged under every option.
+            ///
+            /// # Errors
+            ///
+            /// Those of [`read`](Self::read) of the text. Nothing is appended.
+            pub fn write_str<S: Sink>(&self, sink: &mut S, text: &str) -> Result<(), NetworkParserError> {
+                self.judge(text.as_bytes())?;
+                sink.append(text);
+                Ok(())
+            }
+
+            /// Whether [`write`](Self::write) writes the network. It spells nothing and allocates
+            /// nothing.
             #[must_use]
-            pub fn violation(&self, network: &$network) -> Option<NetworkConstraint> {
-                if !network.host_bits_are_zero() {
-                    return Some(NetworkConstraint::ZeroHostBits);
-                }
-                if self.min_prefix.is_some_and(|least| network.length < least) {
-                    return Some(NetworkConstraint::MinPrefix);
-                }
-                if self.max_prefix.is_some_and(|most| network.length > most) {
-                    return Some(NetworkConstraint::MaxPrefix);
-                }
-                if let Some(within) = &self.within {
-                    if !inside_network(within, network) {
-                        return Some(NetworkConstraint::Within);
-                    }
-                }
-                if let Some(excluding) = &self.excluding {
-                    if overlaps_any(excluding, network) {
-                        return Some(NetworkConstraint::Excluding);
-                    }
-                }
-                None
+            pub fn is_writable(&self, network: $network) -> bool {
+                self.held(&network).is_ok()
+            }
+
+            /// Whether [`write_parts`](Self::write_parts) writes the network of these parts.
+            #[must_use]
+            pub fn is_writable_parts(&self, bits: $int, prefix_length: u8) -> bool {
+                $network::new($address::from(bits), prefix_length)
+                    .is_ok_and(|network| self.is_writable(network))
+            }
+
+            /// Whether [`write_str`](Self::write_str) writes the text, which is where
+            /// [`is_valid`](Self::is_valid) is true.
+            #[must_use]
+            pub fn is_writable_str(&self, text: &str) -> bool {
+                self.is_valid(text)
+            }
+        }
+
+        impl Default for $format {
+            #[doc = concat!("[`", stringify!($format), "::STANDARD`].")]
+            fn default() -> Self {
+                Self::STANDARD
             }
         }
 
@@ -493,14 +750,14 @@ macro_rules! family {
                 self
             }
 
-            /// Makes the parser.
+            /// Makes the format.
             ///
             /// # Errors
             ///
-            /// Options make no parser in the cases that the parser's documentation lists. The
+            /// Options make no format in the cases that the format's documentation lists. The
             /// error says which, and names the first it finds, in this order: `min_prefix`,
             /// `max_prefix`, the two together, `within`.
-            pub fn build(self) -> Result<$parser, BuildError> {
+            pub fn build(self) -> Result<$format, BuildError> {
                 if self.min_prefix.is_some_and(|length| length > $width) {
                     return Err(BuildError(concat!("min_prefix is above the width, ", $width)));
                 }
@@ -515,7 +772,7 @@ macro_rules! family {
                 if self.within.as_ref().is_some_and(Vec::is_empty) {
                     return Err(BuildError("within is empty, which admits no network"));
                 }
-                Ok($parser {
+                Ok($format {
                     min_prefix: self.min_prefix.filter(|&length| length != 0),
                     max_prefix: self.max_prefix.filter(|&length| length != $width),
                     within: self.within.map(|networks| canonical(&networks, false)),
@@ -528,8 +785,8 @@ macro_rules! family {
 
 family!(
     Ipv4Network,
-    Ipv4NetworkParser,
-    Ipv4NetworkParserBuilder,
+    Ipv4NetworkFormat,
+    Ipv4NetworkFormatBuilder,
     Ipv4Addr,
     u32,
     32,
@@ -542,8 +799,8 @@ family!(
 );
 family!(
     Ipv6Network,
-    Ipv6NetworkParser,
-    Ipv6NetworkParserBuilder,
+    Ipv6NetworkFormat,
+    Ipv6NetworkFormatBuilder,
     Ipv6Addr,
     u128,
     128,

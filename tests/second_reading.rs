@@ -6,10 +6,12 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
 
 use ltr8_internet::{
-    Host, HostName, HostNameParserError, HostPort, Ipv4Network, Ipv6Network, Iri, Mailbox,
-    UriTemplate, decode_punycode, encode_punycode, parse_eui48, parse_eui64, parse_ipv4,
-    parse_ipv6,
+    EuiFormat, EuiWidth, Host, HostName, HostNameParserError, HostPort, Ipv4AddressFormat,
+    Ipv4Network, Ipv4NetworkFormat, Ipv6AddressFormat, Ipv6Network, Ipv6NetworkFormat, Iri,
+    Mailbox, UriTemplate, decode_punycode, encode_punycode,
 };
+
+const EUI64: EuiFormat = EuiFormat::new(EuiWidth::Eui64);
 
 /// A generator of numbers, which is the same in every run.
 struct Random(u64);
@@ -54,21 +56,27 @@ fn addresses_are_read_as_the_host_reads_them() {
     let mut agreed = 0;
     for _ in 0..200_000 {
         let text = random.text(&DIGITS, 18);
-        let ours = parse_ipv4(&text);
+        let ours = Ipv4AddressFormat::STANDARD.read(&text);
         assert_eq!(ours.is_ok(), Ipv4Addr::from_str(&text).is_ok(), "{text:?}");
         if let Ok(address) = ours {
             assert_eq!(Ipv4Addr::from_str(&text).unwrap(), address);
-            assert_eq!(
-                address.to_string(),
-                Ipv4Addr::from_str(&text).unwrap().to_string()
-            );
+            let mut written = String::new();
+            Ipv4AddressFormat::STANDARD
+                .write(&mut written, address)
+                .unwrap();
+            assert_eq!(written, Ipv4Addr::from_str(&text).unwrap().to_string());
             agreed += 1;
         }
         let text = random.text(&HEX, 14);
-        let ours = parse_ipv6(&text);
+        let ours = Ipv6AddressFormat::STANDARD.read(&text);
         assert_eq!(ours.is_ok(), Ipv6Addr::from_str(&text).is_ok(), "{text:?}");
         if let Ok(address) = ours {
             assert_eq!(Ipv6Addr::from_str(&text).unwrap(), address);
+            let mut written = Vec::new();
+            Ipv6AddressFormat::STANDARD
+                .write(&mut written, address)
+                .unwrap();
+            assert_eq!(written, address.to_string().into_bytes());
             agreed += 1;
         }
         if let Err(error) = ours {
@@ -103,6 +111,16 @@ fn a_network_contains_what_its_bounds_say() {
             network.host_bits_are_zero(),
             u32::from(address) & !mask == 0
         );
+        // The format of no option reads and writes the network where its host bits are zero, and
+        // refuses it for them where they are not, in each direction.
+        let format = Ipv4NetworkFormat::STANDARD;
+        let mut written = String::new();
+        let wrote = format.write_parts(&mut written, u32::from(address), length);
+        assert_eq!(wrote.is_ok(), network.host_bits_are_zero(), "{text}");
+        assert_eq!(format.read(&text).err(), wrote.err(), "{text}");
+        if wrote.is_ok() {
+            assert_eq!(written, text);
+        }
         let other = Ipv4Network::new(probe, random.below(33) as u8).unwrap();
         let (a, b) = (network, other);
         let overlap = a.contains(&b.address()) || b.contains(&a.address());
@@ -135,6 +153,12 @@ fn a_network_contains_what_its_bounds_say() {
         let length = random.below(129) as u8;
         let network = Ipv6Network::new(address, length).unwrap();
         assert_eq!(Ipv6Network::parse(&network.to_string()).unwrap(), network);
+        let mut written = String::new();
+        let wrote = Ipv6NetworkFormat::STANDARD.write(&mut written, network);
+        assert_eq!(wrote.is_ok(), network.host_bits_are_zero());
+        if wrote.is_ok() {
+            assert_eq!(written, network.to_string());
+        }
     }
 }
 
@@ -142,18 +166,31 @@ fn a_network_contains_what_its_bounds_say() {
 fn eui_text_is_the_octets_in_hex() {
     let mut random = Random(0xA076_1D64_78BD_642F);
     for _ in 0..5_000 {
-        let octets: [u8; 8] = random.next().to_be_bytes();
-        let upper = ltr8_internet::eui64_text(&octets);
-        assert_eq!(parse_eui64(&upper).unwrap(), octets);
+        let number = random.next();
+        let octets: [u8; 8] = number.to_be_bytes();
+        let hex: Vec<String> = octets.iter().map(|octet| format!("{octet:02X}")).collect();
+        let mut upper = String::new();
+        EUI64.write_parts(&mut upper, number).unwrap();
+        assert_eq!(upper, hex.join("-"));
+        assert_eq!(EUI64.read(&upper).unwrap(), octets);
+        assert_eq!(EUI64.read_u64(&upper).unwrap(), number);
         assert_eq!(
-            parse_eui64(&upper.replace('-', ":").to_lowercase()).unwrap(),
+            EUI64.read(&upper.replace('-', ":").to_lowercase()).unwrap(),
             octets
         );
-        let six: [u8; 6] = octets[..6].try_into().unwrap();
-        let text = ltr8_internet::eui48_text(&six);
-        assert_eq!(text.len(), 17);
-        assert_eq!(parse_eui48(&text).unwrap(), six);
-        assert!(parse_eui48(&upper).is_err());
+        let six = &octets[..6];
+        let mut text = String::new();
+        EuiFormat::STANDARD.write(&mut text, six).unwrap();
+        assert_eq!(text, hex[..6].join("-"));
+        assert_eq!(EuiFormat::STANDARD.read(&text).unwrap(), six);
+        assert_eq!(EuiFormat::STANDARD.read_u64(&text).unwrap(), number >> 16);
+        assert!(EuiFormat::STANDARD.read_u64(&upper).is_err());
+        // A number past 48 bits is no EUI-48, and is refused; one below is written.
+        assert_eq!(
+            EuiFormat::STANDARD.is_writable_parts(number),
+            number >> 48 == 0
+        );
+        assert!(EuiFormat::STANDARD.is_writable_parts(number >> 16));
     }
 }
 
@@ -257,12 +294,14 @@ fn no_read_panics_on_any_octets_and_each_index_is_inside_the_text() {
         let _ = Iri::parse_iri(&text);
         let _ = UriTemplate::parse(&text);
         let _ = decode_punycode(&text);
-        let _ = parse_ipv4(&text);
-        let _ = parse_ipv6(&text);
+        let _ = Ipv4AddressFormat::STANDARD.read(&text);
+        let _ = Ipv6AddressFormat::STANDARD.read(&text);
         let _ = Ipv4Network::parse(&text);
         let _ = Ipv6Network::parse(&text);
-        let _ = parse_eui48(&text);
-        let _ = parse_eui64(&text);
+        let _ = Ipv4NetworkFormat::STANDARD.read(&text);
+        let _ = Ipv6NetworkFormat::STANDARD.read(&text);
+        let _ = EuiFormat::STANDARD.read_u64(&text);
+        let _ = EUI64.read(&text);
         // A refusal's index is in the text, and where the text is UTF-8 it is on a boundary.
         if let Err(ltr8_internet::IriParserError::Syntax { index, .. }) = Iri::parse_iri(&text) {
             assert!(index <= text.len());

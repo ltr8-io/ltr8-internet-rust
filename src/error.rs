@@ -4,7 +4,7 @@
 use core::error::Error;
 use core::fmt;
 
-/// Options that make no parser. Its message says which and why.
+/// Options that make no parser or format. Its message says which and why.
 ///
 /// Its field is private, so that a program cannot make one, and a reason can be added:
 ///
@@ -198,3 +198,20 @@ pub(crate) fn at(f: &mut fmt::Formatter<'_>, index: impl Place) -> fmt::Result {
 
 pub(crate) use code_enum;
 pub(crate) use refusal_error;
+
+code_enum! {
+    /// Why a write refuses a value that its format has no text for, which no read gives. It says
+    /// what is wrong with the value, and holds nothing of it: one fault has one reason in every
+    /// format that can meet it.
+    ///
+    /// Two of the project's reasons have no member here, since no Rust value can hold them: an
+    /// IPv6 address with a scope, which `Ipv6Addr` does not hold, and a port outside 0 to 65,535,
+    /// which a `u16` does not.
+    UnwritableReason, code, "reason" {
+        /// An EUI of another width than the format's: an EUI-48 with a bit set above the 48th, or
+        /// octets that are not six, or eight for an EUI-64.
+        EuiWidth = "EUI_WIDTH" => "an EUI of another width than the format's",
+        /// A prefix length above the width of the address: 32, or 128 for IPv6.
+        PrefixLength = "PREFIX_LENGTH" => "a prefix length above the width of the address",
+    }
+}

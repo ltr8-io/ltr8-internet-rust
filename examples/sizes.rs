@@ -16,8 +16,10 @@ fn main() {
     println!("MailboxParser {}", size_of::<MailboxParser>());
     println!("IriParser {}", size_of::<IriParser>());
     println!("UriTemplateParser {}", size_of::<UriTemplateParser>());
-    println!("Ipv4AddressParser {}", size_of::<Ipv4AddressParser>());
-    println!("Ipv6NetworkParser {}", size_of::<Ipv6NetworkParser>());
+    println!("Ipv4AddressFormat {}", size_of::<Ipv4AddressFormat>());
+    println!("Ipv6NetworkFormat {}", size_of::<Ipv6NetworkFormat>());
+    println!("EuiFormat {}", size_of::<EuiFormat>());
     println!("HostNameParserError {}", size_of::<HostNameParserError>());
     println!("IriParserError {}", size_of::<IriParserError>());
+    println!("NetworkParserError {}", size_of::<NetworkParserError>());
 }

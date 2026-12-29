@@ -3,7 +3,8 @@
 A Rust library that reads URI and IRI references, URI Templates, IP addresses and networks, EUI
 addresses, host names by IDNA2008, hosts with ports, mailboxes and Punycode, strictly.
 
-`src/address.rs`, `network.rs` and `eui.rs` read addresses and networks, `src/iri.rs` and
+`src/address.rs`, `network.rs` and `eui.rs` are the formats of addresses, networks and EUIs, which
+read and write, `src/sink.rs` the sealed sinks a format writes to, `src/iri.rs` and
 `template.rs` references and templates, `host_name.rs`, `host.rs` and `host_port.rs` names, hosts
 and ports, `idna.rs` and `punycode.rs` the labels of a name (`idna.rs` makes public
 `idna_property`, `idna_unicode_version`, `idna_character_violation`, `idna_has_right_to_left` and
@@ -31,8 +32,9 @@ Five rules are the project's:
 - **The value's type is the language's, where it has one.** An address is `core::net`'s. A network,
   a name, a reference, a template and a mailbox have no type in Rust, so they are the library's.
 - **A read refuses with a typed error** that carries a stable reason and an index of bytes, or the
-  option broken. They are the contract between ports; the message is this port's own. No read
-  panics and none returns a value for a text that is wrong.
+  option broken, and a format's write refuses with the error its read gives. They are the contract
+  between ports; the message is this port's own. No read panics and none returns a value for a
+  text that is wrong.
 - **A change starts from an issue at the hub**, which a commit and a pull request name as
   `Refs ltr8-io/ltr8-internet#N` and never close. No issue is opened here.
 - **The ports agree on `MAJOR.MINOR`, and the patch is this port's own.** `Cargo.toml` holds the
@@ -146,8 +148,9 @@ stops new dependents and deletes nothing. So the owner approves before it is pub
 Each is easy to break silently; the test that holds it is named.
 
 - **Every case of the hub's suite runs and passes, but the 130 of a capability the port lacks**
-  (`lone_surrogates`, `NOT_UNICODE`, `other_family_network`). The counts are asserted by family, by
-  format, by capability and in all (`the_port_answers_every_case`). The 20 cases of an option no
+  (the 116 of `lone_surrogates`, the 5 of `NOT_UNICODE` among them, and the 14 of
+  `other_family_network`). The counts are asserted by family, by format, by capability and in all
+  (`the_port_answers_every_case`). The 20 cases of an option no
   Rust type holds run as refusals of the options. A suite not fetched fails
   (`a_suite_that_is_not_fetched_fails`), and a wrong answer is found (`scripts/test-planted.sh`).
 - **The length is judged first, in code points**, each ill-formed subpart of UTF-8 one, by
@@ -156,18 +159,38 @@ Each is easy to break silently; the test that holds it is named.
   (`tests/limits.rs`, five tests, each at its size and one more, with characters of two, three and
   four octets and the subparts `E2 82` and `F0 9F 98`).
 - **A read of a host name keeps one allocation, of exactly the size it keeps**, and a template, a
-  reference and a mailbox the text and nothing more; a refusal and `is_valid` allocate nothing
-  (`tests/allocations.rs`, which counts allocations and bytes exactly).
+  reference and a mailbox the text and nothing more; a refusal and each check allocate nothing
+  (`tests/allocations.rs`, which counts allocations and bytes exactly). The one exception is a
+  label that NFC's quick check leaves open and that holds a run of combining marks, counted after
+  canonical decomposition, of four or more before another character of the label, or of five or
+  more at its end: every call that judges a text as a host name allocates for it, since the NFC
+  check of the released ltr8-unicode-identifier does. It goes when that check stops allocating.
 - **A refusal holds nothing of the text**: each message and each `Debug` is compared whole
   (`a_refusal_shows_nothing_of_the_text`, `a_refusal_says_its_reason_and_its_place`,
   `every_reason_and_every_option_has_a_name_of_its_own`).
-- **Parsers of the same options once resolved are equal, hash alike and answer every text alike**,
+- **Parsers and formats of the same options once resolved are equal, hash alike and answer every
+  text alike**,
   and an option at its default is held as one left out (`tests/options.rs`). Lists of networks are
   held as sets: sorted, the wider kept where two start together, and sibling halves joined into
   their parent except in the `within` of a network parser, where a network is no subnet of either
   half of itself
   (`the_halves_of_a_network_are_the_network_where_the_option_asks_for_overlap_or_an_address`,
   `a_network_that_another_holds_is_dropped_whichever_starts_with_it`).
+- **The reads of one format agree**: `read`, `read_str`, `read_value`, each `try_` form and
+  `is_valid`, on every case of the suite (`ask!` in `tests/hub`), and of a text, its octets and a
+  slice, an index counting from the slice's start
+  (`every_read_of_a_text_octets_and_a_slice_answers_alike`, `the_text_as_given_is_the_callers_own`).
+- **The write rule**: what a format reads it writes, by value and by parts, into a `String` and a
+  `Vec<u8>`, in its one spelling, which reads back to the same value; a write refuses what the read
+  refuses, with the same error, and a refused write appends nothing; `write_str` writes the text as
+  given where `read_str` reads it (`what_a_format_reads_it_writes`,
+  `a_refused_write_writes_nothing_and_answers_as_the_read`, each accepted and each constraint case
+  of the suite in `tests/hub`). What no value holds is `Unwritable`: an EUI past its width, a prefix
+  length past the address's (`an_eui_of_another_width_is_unwritable`).
+- **A format's accessors rebuild it**: a format built again from them is equal
+  (`a_format_built_again_from_its_accessors_is_equal`, and each format of the suite in
+  `tests/hub`), and a caller binds one read and one write a type, its own through `read_value` and
+  `write_parts`, with its own error made at the call (`tests/tie.rs`).
 - **The rules the suite leaves to the library are each held by a text of its own**: ZWNJ before a
   right-joining letter, Bidi rules 5 and 6, Punycode overflow, and the first-use order of the names
   of a template past 20 (`tests/idna_rules.rs`).
@@ -191,8 +214,9 @@ Each is easy to break silently; the test that holds it is named.
   (`examples/search.rs`, a step of CI).
 - **Every public enum is `#[non_exhaustive]`**, held by a `compile_fail` doctest on each, beside a
   twin that compiles. `BuildError`'s field is private, held the same way.
-- **Every setter, `build` and the builder of a parser that holds no list are `const`**
-  (`a_parser_of_no_list_is_a_constant`, `a_parser_of_no_list_is_made_in_a_static`).
+- **Every setter, `build` and the builder of a parser or format that holds no list are `const`**
+  (`a_parser_of_no_list_is_a_constant`, `a_parser_of_no_list_is_made_in_a_static`), and a format
+  is shared between threads unchanged (`a_format_is_shared_between_threads_and_does_not_change`).
 - **Every public type is `Send`, `Sync`, `UnwindSafe` and `RefUnwindSafe`**
   (`the_types_are_send_sync_unwind_safe_and_debug`), every refusal is an error with no source
   (`every_error_is_an_error`) and a read gives the library's one error and does not wrap it
