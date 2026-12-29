@@ -7,7 +7,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use ltr8_internet::{
-    EuiFormat, HostName, HostPort, Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat,
+    EuiFormat, Host, HostName, HostPort, Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat,
     Ipv6AddressFormat, Ipv6Network, Ipv6NetworkFormat, Iri, Mailbox, UriTemplate, Value,
     decode_punycode, encode_punycode,
 };
@@ -447,4 +447,76 @@ fn a_check_answers_as_the_read_and_allocates_nothing() {
     }
     // The texts read and refused, which a change to the generator has to keep.
     assert_eq!(answered, [772_118, 27_882]);
+}
+
+/// The one allocation of a check, a quiet read or a refusal: a label that NFC's quick check leaves
+/// open, as one holding U+0301 is, and that holds a run of combining marks, counted after
+/// canonical decomposition, of four or more before another character of the label, or of five or
+/// more at its end. The NFC check is the released ltr8-unicode-identifier's, which allocates for
+/// such a run; when it stops, this test fails, and the exception is taken out of the documents.
+/// Each case that allocates stands beside one that does not.
+#[test]
+fn a_run_of_combining_marks_is_the_one_allocation_of_a_check() {
+    let marks = |mark: &str, count| mark.repeat(count);
+    let cases = [
+        (
+            "four U+0301 before a letter",
+            format!("x{}y", marks("\u{301}", 4)),
+            true,
+        ),
+        (
+            "three U+0301 before a letter",
+            format!("x{}y", marks("\u{301}", 3)),
+            false,
+        ),
+        (
+            "five U+0301 at the label's end",
+            format!("x{}", marks("\u{301}", 5)),
+            true,
+        ),
+        (
+            "four U+0301 at the label's end",
+            format!("x{}", marks("\u{301}", 4)),
+            false,
+        ),
+        (
+            "U+1E17 and two U+0301 before a letter",
+            format!("\u{1e17}{}y", marks("\u{301}", 2)),
+            true,
+        ),
+        (
+            "U+1E17 and one U+0301 before a letter",
+            format!("\u{1e17}{}y", marks("\u{301}", 1)),
+            false,
+        ),
+        (
+            "four U+0316 in a label of U+0301",
+            format!("x{}y\u{301}", marks("\u{316}", 4)),
+            true,
+        ),
+        (
+            "six U+0316, which the quick check settles",
+            format!("x{}y", marks("\u{316}", 6)),
+            false,
+        ),
+    ];
+    for (name, label, allocates) in cases {
+        let name_text = format!("{label}.example");
+        let with_port = format!("{name_text}:80");
+        let calls: [(&str, &dyn Fn()); 3] = [
+            ("a host name's is_valid", &|| {
+                let _ = HostName::is_valid(name_text.as_str());
+            }),
+            ("a host's is_valid", &|| {
+                let _ = Host::is_valid(name_text.as_str());
+            }),
+            ("a host and port's is_valid", &|| {
+                let _ = HostPort::is_valid(with_port.as_str());
+            }),
+        ];
+        for (call, run) in calls {
+            let (_, count) = counted(run);
+            assert_eq!(count.0 + count.1 > 0, allocates, "{name}, {call}");
+        }
+    }
 }
