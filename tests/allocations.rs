@@ -395,16 +395,16 @@ fn spelled(random: &mut Random) -> Vec<u8> {
     let mut wide = || {
         let mut bits = 0u128;
         for _ in 0..8 {
-            bits = bits << 16 | random.below(1 << 16) as u128;
+            bits = (bits << 16) | random.below(1 << 16) as u128;
         }
         bits
     };
     let bits = wide();
     let mut text = match random.below(6) {
         0 => std::net::Ipv4Addr::from(bits as u32).to_string(),
-        1 => std::net::Ipv4Addr::from(0x0A00_0000 | bits as u32 & 0xFF_FFFF).to_string(),
+        1 => std::net::Ipv4Addr::from(0x0A00_0000 | (bits as u32 & 0xFF_FFFF)).to_string(),
         2 => std::net::Ipv6Addr::from(bits).to_string(),
-        3 => std::net::Ipv6Addr::from(0x2001_0DB8 << 96 | bits & u128::MAX >> 32).to_string(),
+        3 => std::net::Ipv6Addr::from((0x2001_0DB8 << 96) | (bits & (u128::MAX >> 32))).to_string(),
         4 => std::net::Ipv6Addr::from(bits & !(u128::MAX >> 64)).to_string(),
         _ => (0..6)
             .map(|at| format!("{:02X}", (bits >> (8 * at)) as u8))
