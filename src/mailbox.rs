@@ -212,7 +212,7 @@ fn scan(t: &[u8], dot_atom: bool, internationalized: bool) -> Result<usize, Faul
             return Err((MailboxReason::Character, Some(at + 1 + beyond)));
         }
     }
-    host_name::scan(domain, &mut Forms::new()).map_err(|(reason, index)| {
+    host_name::scan(domain, &mut Forms::new(), false).map_err(|(reason, index)| {
         if reason == host_name::HostNameReason::NameTooLong {
             (MailboxReason::DomainTooLong, None)
         } else {

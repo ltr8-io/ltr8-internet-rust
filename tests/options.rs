@@ -247,8 +247,8 @@ fn reference_formats_hold_the_schemes_folded_in_order_and_once() {
         .grammar(IriGrammar::Uri)
         .min_length(0)
         .max_length(8192)
-        .allow_relative(true)
-        .allow_fragment(true)
+        .refuse_relative(false)
+        .refuse_fragment(false)
         .build()
         .unwrap();
     same(&defaults, &IriFormat::new(IriGrammar::Uri), answer, &texts);
@@ -256,7 +256,7 @@ fn reference_formats_hold_the_schemes_folded_in_order_and_once() {
     assert_ne!(
         IriFormat::builder()
             .grammar(IriGrammar::Uri)
-            .allow_relative(false)
+            .refuse_relative(true)
             .build()
             .unwrap(),
         IriFormat::new(IriGrammar::Uri)
@@ -278,12 +278,17 @@ fn reference_formats_hold_the_schemes_folded_in_order_and_once() {
 
 #[test]
 fn formats_that_hold_no_list_are_equal_when_their_options_are() {
-    let name = |allow| HostNameFormat::builder().allow_idn(allow).build().unwrap();
-    assert_eq!(name(true), HostNameFormat::STANDARD);
-    assert_ne!(name(false), HostNameFormat::STANDARD);
+    let name = |refuse| {
+        HostNameFormat::builder()
+            .refuse_idn(refuse)
+            .build()
+            .unwrap()
+    };
+    assert_eq!(name(false), HostNameFormat::STANDARD);
+    assert_ne!(name(true), HostNameFormat::STANDARD);
     let port = HostPortFormat::builder()
-        .allow_idn(true)
-        .allow_no_port(true)
+        .refuse_idn(false)
+        .refuse_no_port(false)
         .min_port(0)
         .max_port(65535)
         .build()
@@ -336,14 +341,14 @@ fn formats_that_hold_no_list_are_equal_when_their_options_are() {
     assert!(UriTemplateFormat::builder().max_level(0).build().is_err());
     assert!(UriTemplateFormat::builder().max_level(5).build().is_err());
     // They are values of a set.
-    let set: HashSet<_> = [name(true), HostNameFormat::STANDARD, name(false)].into();
+    let set: HashSet<_> = [name(false), HostNameFormat::STANDARD, name(true)].into();
     assert_eq!(set.len(), 2);
 }
 
 /// A format made of options is a value that a program holds in a `static`, where it has no list.
 #[test]
 fn a_format_of_no_list_is_made_in_a_static() {
-    static NAMES: HostNameFormat = match HostNameFormat::builder().allow_idn(false).build() {
+    static NAMES: HostNameFormat = match HostNameFormat::builder().refuse_idn(true).build() {
         Ok(parser) => parser,
         Err(_) => panic!("options that admit something"),
     };

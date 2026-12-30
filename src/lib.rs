@@ -53,8 +53,7 @@ pub use error::{BuildError, UnwritableReason};
 pub use eui::{EuiError, EuiFormat, EuiFormatBuilder, EuiReason, EuiWidth};
 pub use host::{Host, HostError, HostFormat, HostParts, HostReason};
 pub use host_name::{
-    HostName, HostNameConstraint, HostNameFormat, HostNameFormatBuilder, HostNameParserError,
-    HostNameReason,
+    HostName, HostNameFormat, HostNameFormatBuilder, HostNameParserError, HostNameReason,
 };
 pub use host_port::{
     HostPort, HostPortConstraint, HostPortFormat, HostPortFormatBuilder, HostPortParserError,

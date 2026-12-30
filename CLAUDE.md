@@ -32,9 +32,11 @@ Five rules are the project's:
 - **The value's type is the language's, where it has one.** An address is `core::net`'s. A network,
   a name, a reference, a template and a mailbox have no type in Rust, so they are the library's.
 - **A read refuses with a typed error** that carries a stable reason and an index of bytes, or the
-  option broken, and a format's write refuses with the error its read gives. They are the contract
-  between ports; the message is this port's own. No read panics and none returns a value for a
-  text that is wrong.
+  option broken, and a format's write refuses with the error its read gives, but that `write` of a
+  host name or of a host and port names no index for a reason of `refuse_idn` or `refuse_no_port`,
+  nor `write_parts` for `refuse_no_port`, since a value is no text (the write rule, below). They are
+  the contract between ports; the message is this port's own. No read panics and none returns a
+  value for a text that is wrong.
 - **A change starts from an issue at the hub**, which a commit and a pull request name as
   `Refs ltr8-io/ltr8-internet#N` and never close. No issue is opened here.
 - **The ports agree on `MAJOR.MINOR`, and the patch is this port's own.** `Cargo.toml` holds the
@@ -153,8 +155,8 @@ stops new dependents and deletes nothing. So the owner approves before it is pub
 
 Each is easy to break silently; the test that holds it is named.
 
-- **Every case of the hub's suite runs and passes, but the 146 of a capability the port lacks**
-  (the 121 of `lone_surrogates`, the 5 of `NOT_UNICODE` among them, and the 25 of
+- **Every case of the hub's suite runs and passes, but the 148 of a capability the port lacks**
+  (the 123 of `lone_surrogates`, the 5 of `NOT_UNICODE` among them, and the 25 of
   `other_family_network`). The figures of the run are `tests/hub/counts.rs`, held by the reader
   (`the_figures_of_the_adapter_are_held`). The cases of an option no Rust type holds are counted
   by cause. A suite not fetched or at another commit fails
@@ -196,8 +198,9 @@ Each is easy to break silently; the test that holds it is named.
   (`every_read_of_a_text_octets_and_a_slice_answers_alike`, `the_text_as_given_is_the_callers_own`).
 - **The write rule**: what a format reads it writes, by value and by parts, into a `String` and a
   `Vec<u8>`, in its one spelling, which reads back to the same value; a write refuses what the read
-  refuses, with the same error, and a refused write appends nothing; `write_str` writes the text as
-  given where `read_str` reads it (`what_a_format_reads_it_writes`,
+  refuses, with the same error, but that a write of a value names no index for a reason of
+  `refuse_idn` or `refuse_no_port`, and a refused write appends nothing; `write_str` writes the
+  text as given where `read_str` reads it (`what_a_format_reads_it_writes`,
   `what_a_host_name_host_mailbox_reference_or_template_format_reads_it_writes`,
   `a_refused_write_writes_nothing_and_answers_as_the_read`,
   `a_refused_write_of_a_name_or_a_reference_writes_nothing_and_answers_as_the_read`, each accepted
@@ -205,6 +208,12 @@ Each is easy to break silently; the test that holds it is named.
   by parts takes back, of a host and of a host and port. A mailbox, a reference and a template are
   written as their text, held to the format's options. What no value holds is `Unwritable`: an EUI
   past its width, a prefix length past the address's (`an_eui_of_another_width_is_unwritable`).
+- **The four options that narrow a read refuse as syntax, each in its place**: `refuse_idn`,
+  `refuse_no_port`, `refuse_relative` and `refuse_fragment`, false where unset, at the edges the
+  hub's cases name, beside the format without them
+  (`the_four_options_refuse_as_syntax_in_the_order_of_the_reasons`), and a write of a host and
+  port judges them before its bounds
+  (`a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read`).
 - **A format's accessors rebuild it**: a format built again from them is equal
   (`a_format_built_again_from_its_accessors_is_equal`, and each format of the suite in
   `tests/hub`), and a caller binds one read and one write a type, its own through `read_value` and

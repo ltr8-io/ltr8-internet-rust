@@ -32,6 +32,12 @@ code_enum! {
         TrailingDot = "TRAILING_DOT" => "a trailing dot",
         /// Two dots together, or a leading one. The index is the empty label's place.
         EmptyLabel = "EMPTY_LABEL" => "an empty label",
+        /// A label that begins `xn--` in any case, or holds a character beyond ASCII, which a
+        /// [`HostPortFormat`](crate::HostPortFormat)'s `refuse_idn` refuses: the reason that its
+        /// `HOST` carries. A [`HostFormat`] has no option, and never gives it. The index is the
+        /// label's start.
+        InternationalizedLabel = "INTERNATIONALIZED_LABEL"
+            => "an internationalized label, which the refuse_idn option refuses",
         /// A label beginning `xn--` that is no A-label. The index is the label's start.
         NotAnALabel = "NOT_AN_A_LABEL" => "a label that begins xn-- and is no A-label",
         /// In a label of ASCII, other than a letter, a digit or a hyphen. The index is that
@@ -69,6 +75,7 @@ impl From<host_name::HostNameReason> for HostReason {
             N::PercentEncoded => Self::PercentEncoded,
             N::TrailingDot => Self::TrailingDot,
             N::EmptyLabel => Self::EmptyLabel,
+            N::InternationalizedLabel => Self::InternationalizedLabel,
             N::NotAnALabel => Self::NotAnALabel,
             N::LabelCharacter => Self::LabelCharacter,
             N::LabelHyphen => Self::LabelHyphen,
@@ -185,8 +192,9 @@ pub(crate) enum Read {
 
 pub(crate) type Fault = (HostReason, Option<usize>);
 
-/// Judges the text as a host. A name's two forms are written into `forms`.
-pub(crate) fn scan(t: &[u8], forms: &mut Forms) -> Result<Read, Fault> {
+/// Judges the text as a host. A name's two forms are written into `forms`, and an internationalized
+/// label of a name is refused where `refuse_idn`, as a host name's format refuses it.
+pub(crate) fn scan(t: &[u8], forms: &mut Forms, refuse_idn: bool) -> Result<Read, Fault> {
     let fault = |reason, index| (reason, Some(index));
     if t.first() == Some(&b'[') || t.contains(&b':') {
         if let Some(percent) = t.iter().position(|&c| c == b'%') {
@@ -221,7 +229,7 @@ pub(crate) fn scan(t: &[u8], forms: &mut Forms) -> Result<Read, Fault> {
         let index = quad.err().map_or(0, |(_, index)| index);
         return Err(fault(HostReason::NotIpv4, index));
     }
-    host_name::scan(t, forms)
+    host_name::scan(t, forms, refuse_idn)
         .map(|()| Read::Name)
         .map_err(|(reason, index)| (reason.into(), index))
 }
@@ -345,9 +353,9 @@ pub(crate) fn append_host<S: Sink>(sink: &mut S, host: &Host, bracketed: bool) {
 
 /// Judges a name's text given as parts, as a host name, so that what is written reads back as a
 /// name: no host name is an address's text.
-pub(crate) fn judge_name(text: &str) -> Result<bool, Fault> {
+pub(crate) fn judge_name(text: &str, refuse_idn: bool) -> Result<bool, Fault> {
     let mut forms = Forms::new();
-    host_name::scan(text.as_bytes(), &mut forms)
+    host_name::scan(text.as_bytes(), &mut forms, refuse_idn)
         .map_err(|(reason, index)| (reason.into(), index))?;
     Ok(forms.internationalized)
 }
@@ -385,7 +393,7 @@ impl HostFormat {
     pub const STANDARD: Self = Self { _none: () };
 
     fn judge(t: &[u8], forms: &mut Forms) -> Result<Read, HostError> {
-        scan(t, forms).map_err(|(reason, index)| HostError::Syntax { reason, index })
+        scan(t, forms, false).map_err(|(reason, index)| HostError::Syntax { reason, index })
     }
 
     /// Reads the text to a host.
@@ -406,7 +414,7 @@ impl HostFormat {
     #[must_use]
     pub fn try_read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Option<Host> {
         let mut forms = Forms::new();
-        let read = scan(text.as_ref(), &mut forms).ok()?;
+        let read = scan(text.as_ref(), &mut forms, false).ok()?;
         Some(host_of(read, &forms))
     }
 
@@ -426,7 +434,7 @@ impl HostFormat {
     #[must_use]
     pub fn try_read_str<'t, T: AsRef<[u8]> + ?Sized>(&self, text: &'t T) -> Option<&'t str> {
         let text = text.as_ref();
-        scan(text, &mut Forms::new()).ok()?;
+        scan(text, &mut Forms::new(), false).ok()?;
         Some(judged_str(text))
     }
 
@@ -457,7 +465,7 @@ impl HostFormat {
     ) -> Option<V> {
         let text = text.as_ref();
         let mut forms = Forms::new();
-        let read = scan(text, &mut forms).ok()?;
+        let read = scan(text, &mut forms, false).ok()?;
         Some(value(HostParts::of(&read, text, &forms)))
     }
 
@@ -466,7 +474,7 @@ impl HostFormat {
     /// [`HostNameFormat`](crate::HostNameFormat) says under Allocation.
     #[must_use]
     pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
-        scan(text.as_ref(), &mut Forms::new()).is_ok()
+        scan(text.as_ref(), &mut Forms::new(), false).is_ok()
     }
 
     /// Appends the host as `Display` spells it: a name's U-label form, a dotted quad, or an IPv6
@@ -500,7 +508,8 @@ impl HostFormat {
     ) -> Result<(), HostError> {
         match parts {
             HostParts::Name { text, .. } => {
-                judge_name(text).map_err(|(reason, index)| HostError::Syntax { reason, index })?;
+                judge_name(text, false)
+                    .map_err(|(reason, index)| HostError::Syntax { reason, index })?;
                 sink.append(text);
             }
             HostParts::Ipv4(bits) => append_address(sink, Ipv4Addr::from(bits)),
@@ -533,7 +542,7 @@ impl HostFormat {
     #[must_use]
     pub fn is_writable_parts(&self, parts: HostParts<'_>) -> bool {
         match parts {
-            HostParts::Name { text, .. } => judge_name(text).is_ok(),
+            HostParts::Name { text, .. } => judge_name(text, false).is_ok(),
             _ => true,
         }
     }

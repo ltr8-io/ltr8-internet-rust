@@ -7,7 +7,7 @@ use core::fmt;
 use core::str::FromStr;
 
 use crate::address::judged_str;
-use crate::error::{BuildError, code_enum, refusal_error};
+use crate::error::{BuildError, at, code_enum};
 use crate::idna::{
     Layout, breaks_bidi_rule, character_violation, has_right_to_left, is_decimal_number,
     layout_problem,
@@ -28,6 +28,12 @@ code_enum! {
         TrailingDot = "TRAILING_DOT" => "a trailing dot",
         /// Two dots together, or a leading one. The index is the empty label's place.
         EmptyLabel = "EMPTY_LABEL" => "an empty label",
+        /// Under `refuse_idn`, a label that begins `xn--` in any case, or holds a character beyond
+        /// ASCII, a lone surrogate and an octet of no character among them. It is judged first of
+        /// a label's checks, but for its size where that alone tells. The index is the label's
+        /// start.
+        InternationalizedLabel = "INTERNATIONALIZED_LABEL"
+            => "an internationalized label, which the refuse_idn option refuses",
         /// A label beginning `xn--` whose rest is no Punycode, decodes to ASCII alone, or does not
         /// encode back to itself. The index is the label's start.
         NotAnALabel = "NOT_AN_A_LABEL" => "a label that begins xn-- and is no A-label",
@@ -60,45 +66,63 @@ code_enum! {
     }
 }
 
-code_enum! {
-    /// The option that a host name breaks.
-    HostNameConstraint, name, "option" {
-        /// The name holds an A-label or a U-label, which `allow_idn` set to `false` refuses.
-        AllowIdn = "allow_idn" => "the name holds an A-label or a U-label",
+/// A text refused as a host name, or a name that a format's `refuse_idn` refuses: what every read
+/// and write of a [`HostNameFormat`] answers when it refuses.
+///
+/// A refusal holds nothing of the text, so it is safe to log. The variant is `#[non_exhaustive]`,
+/// so that a member can be added to it and another variant to the enum, and a program cannot make
+/// one:
+///
+/// ```compile_fail,E0639
+/// use ltr8_internet::{HostNameParserError, HostNameReason};
+/// let _ = HostNameParserError::Syntax { reason: HostNameReason::Empty, index: None };
+/// ```
+///
+/// ```
+/// use ltr8_internet::{HostNameParserError, HostNameReason};
+/// fn f(error: HostNameParserError) -> Option<(HostNameReason, Option<usize>)> {
+///     match error {
+///         HostNameParserError::Syntax { reason, index, .. } => Some((reason, index)),
+///         _ => None,
+///     }
+/// }
+/// ```
+///
+/// ```compile_fail,E0004
+/// use ltr8_internet::{HostNameParserError, HostNameReason};
+/// fn f(error: HostNameParserError) -> (HostNameReason, Option<usize>) {
+///     match error {
+///         HostNameParserError::Syntax { reason, index, .. } => (reason, index),
+///     }
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum HostNameParserError {
+    /// The text is no host name, or one that `refuse_idn` refuses, or a write's name is one that
+    /// it refuses.
+    #[non_exhaustive]
+    Syntax {
+        /// What is wrong.
+        reason: HostNameReason,
+        /// Where, in bytes from the start of the text given. `NAME_TOO_LONG` has none, and nor
+        /// does the refusal of a write of a name, which is no text.
+        index: Option<usize>,
+    },
+}
+
+impl fmt::Display for HostNameParserError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Syntax { reason, index } => {
+                write!(f, "{reason}")?;
+                at(f, *index)
+            }
+        }
     }
 }
 
-refusal_error! {
-    option_only;
-    /// A text refused as a host name, or a name that a format's options refuse: what every read
-    /// and write of a [`HostNameFormat`] answers when it refuses.
-    ///
-    /// A refusal holds nothing of the text, so it is safe to log. Both variants are
-    /// `#[non_exhaustive]`:
-    ///
-    /// ```compile_fail,E0639
-    /// use ltr8_internet::{HostNameParserError, HostNameReason};
-    /// let _ = HostNameParserError::Syntax { reason: HostNameReason::Empty, index: None };
-    /// ```
-    ///
-    /// ```compile_fail,E0639
-    /// use ltr8_internet::{HostNameConstraint, HostNameParserError};
-    /// let _ = HostNameParserError::Constraint { constraint: HostNameConstraint::AllowIdn };
-    /// ```
-    ///
-    /// ```
-    /// use ltr8_internet::{HostNameParserError, HostNameReason};
-    /// fn f(error: HostNameParserError) -> Option<(HostNameReason, Option<usize>)> {
-    ///     match error {
-    ///         HostNameParserError::Syntax { reason, index, .. } => Some((reason, index)),
-    ///         _ => None,
-    ///     }
-    /// }
-    /// ```
-    HostNameParserError, HostNameReason, HostNameConstraint, Option<usize>,
-    "The text is no host name.",
-    "The text is a host name that the format's options refuse, or a write's name is."
-}
+impl Error for HostNameParserError {}
 
 pub(crate) type Fault = (HostNameReason, Option<usize>);
 
@@ -234,10 +258,12 @@ fn ldh_problem(label: &[u32]) -> Option<(HostNameReason, usize)> {
 }
 
 /// Judges the text as a host name, and writes its two forms. A name is judged by the whole text
-/// first, then label by label, then as a name.
-pub(crate) fn scan(t: &[u8], forms: &mut Forms) -> Result<(), Fault> {
+/// first, then label by label, then as a name. Under `refuse_idn` an internationalized label is
+/// refused before IDNA's rules judge it, and the labels after it are not read.
+pub(crate) fn scan(t: &[u8], forms: &mut Forms, refuse_idn: bool) -> Result<(), Fault> {
     use HostNameReason::{
-        BidiRule, EmptyLabel, LabelTooLong, LastLabelDigit, NameTooLong, NotAnALabel,
+        BidiRule, EmptyLabel, InternationalizedLabel, LabelTooLong, LastLabelDigit, NameTooLong,
+        NotAnALabel,
     };
     if t.is_empty() {
         return Err((HostNameReason::Empty, Some(0)));
@@ -261,6 +287,11 @@ pub(crate) fn scan(t: &[u8], forms: &mut Forms) -> Result<(), Fault> {
             return Err((LabelTooLong, Some(start)));
         };
         let chars = found.label.as_slice();
+        // The characters are folded, so `XN--` is met as `xn--`; `--` in the third and fourth
+        // places of another label of ASCII is no A-label, and is left to RESERVED_HYPHENS.
+        if refuse_idn && (found.non_ascii || chars.starts_with(&[0x78, 0x6E, 0x2D, 0x2D])) {
+            return Err((InternationalizedLabel, Some(start)));
+        }
         if start > 0 {
             forms.add_ascii(b".");
             forms.add_unicode(u32::from(b'.'));
@@ -442,22 +473,22 @@ impl FromStr for HostName {
     }
 }
 
-/// Why a text is refused, before the error is made.
-enum Judged {
-    Syntax(Fault),
-    AllowIdn,
-}
-
 /// Reads and writes a host name, under one option that decides whether a name beyond ASCII is
-/// admitted: one value for both directions.
+/// read: one value for both directions.
 ///
-/// | Option | Admits |
+/// | Option | Refuses |
 /// |---|---|
-/// | `allow_idn` | where `false`, a name of no A-label or U-label |
+/// | `refuse_idn` | where `true`, a name with an A-label or a U-label |
 ///
-/// The option is judged once the text is a host name. A format with the option given as `true`,
-/// its default, is equal to one with none, and equal formats answer every text alike. A name is
-/// bounded by its standards, 63 octets a label and 253 a name, and has no length option.
+/// The option narrows what the grammar reads, and breaks no constraint: a label it refuses is
+/// refused as [`HostNameReason::InternationalizedLabel`] at the label's start, in its place among
+/// the labels, from the left, first of the label's checks but for its size where that alone tells,
+/// and before IDNA's rules judge it. A label is internationalized where it begins `xn--`, in any
+/// case, or holds a character beyond ASCII, an octet of no character among them; `--` in the third
+/// and fourth places of another label of ASCII is `RESERVED_HYPHENS`, as without the option. A
+/// format with the option given as `false`, its default, is equal to one with none, and equal
+/// formats answer every text alike. A name is bounded by its standards, 63 octets a label and 253
+/// a name, and has no length option.
 ///
 /// A write spells a name as its U-label form, [`HostName::unicode`], in lower case, as `Display`
 /// does: the one spelling of the name, which the read gives back as an equal name. Its A-label
@@ -484,66 +515,67 @@ enum Judged {
 /// promised. It goes when that crate's check stops taking the heap.
 ///
 /// ```
-/// use ltr8_internet::{HostNameConstraint, HostNameFormat, HostNameParserError};
+/// use ltr8_internet::{HostNameFormat, HostNameParserError, HostNameReason};
 ///
-/// static ASCII_ONLY: HostNameFormat = match HostNameFormat::builder().allow_idn(false).build() {
+/// static ASCII_ONLY: HostNameFormat = match HostNameFormat::builder().refuse_idn(true).build() {
 ///     Ok(format) => format,
 ///     Err(_) => panic!("options that admit something"),
 /// };
 ///
 /// assert!(ASCII_ONLY.is_valid("example.com"));
 /// assert!(matches!(
-///     ASCII_ONLY.read("xn--strae-oqa.example"),
-///     Err(HostNameParserError::Constraint { constraint: HostNameConstraint::AllowIdn, .. }),
+///     ASCII_ONLY.read("www.xn--strae-oqa.example"),
+///     Err(HostNameParserError::Syntax {
+///         reason: HostNameReason::InternationalizedLabel,
+///         index: Some(4),
+///         ..
+///     }),
 /// ));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct HostNameFormat {
-    allow_idn: bool,
+    refuse_idn: bool,
 }
 
 /// The options of a [`HostNameFormat`]. A setter that is called twice keeps the second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[must_use]
 pub struct HostNameFormatBuilder {
-    allow_idn: Option<bool>,
+    refuse_idn: bool,
 }
 
 impl HostNameFormat {
     /// The format with no option set: any host name, IDNA2008's.
-    pub const STANDARD: Self = Self { allow_idn: true };
+    pub const STANDARD: Self = Self { refuse_idn: false };
 
     /// Begins a format whose options are set one at a time.
     pub const fn builder() -> HostNameFormatBuilder {
-        HostNameFormatBuilder { allow_idn: None }
+        HostNameFormatBuilder { refuse_idn: false }
     }
 
-    /// Whether a name may hold an A-label or a U-label: `true` where `allow_idn` is not set.
+    /// Whether a name with an A-label or a U-label is refused: `false` where `refuse_idn` is not
+    /// set.
     #[must_use]
-    pub const fn allow_idn(&self) -> bool {
-        self.allow_idn
+    pub const fn refuse_idn(&self) -> bool {
+        self.refuse_idn
     }
 
-    /// Judges the text, writing the name's two forms into `forms`. The refusal is told as a
-    /// [`Judged`] so that a quiet read and a check make no error.
-    fn judge(&self, t: &[u8], forms: &mut Forms) -> Result<(), Judged> {
-        scan(t, forms).map_err(Judged::Syntax)?;
-        self.held(forms.internationalized)
+    /// Judges the text, writing the name's two forms into `forms`. The refusal is a [`Fault`] so
+    /// that a quiet read and a check make no error.
+    fn judge(&self, t: &[u8], forms: &mut Forms) -> Result<(), Fault> {
+        scan(t, forms, self.refuse_idn)
     }
 
     /// The read's error of a text refused.
-    fn error(judged: Judged) -> HostNameParserError {
-        match judged {
-            Judged::Syntax((reason, index)) => HostNameParserError::Syntax { reason, index },
-            Judged::AllowIdn => HostNameParserError::Constraint {
-                constraint: HostNameConstraint::AllowIdn,
-            },
-        }
+    fn error((reason, index): Fault) -> HostNameParserError {
+        HostNameParserError::Syntax { reason, index }
     }
 
-    fn held(&self, internationalized: bool) -> Result<(), Judged> {
-        if internationalized && !self.allow_idn {
-            return Err(Judged::AllowIdn);
+    /// The refusal of a write of a name, which a read of its text gives too: a name written is its
+    /// U-labels, whatever spelling it was read from. It names no index, since a name is no text.
+    fn held(&self, internationalized: bool) -> Result<(), Fault> {
+        if internationalized && self.refuse_idn {
+            return Err((HostNameReason::InternationalizedLabel, None));
         }
         Ok(())
     }
@@ -556,7 +588,7 @@ impl HostNameFormat {
     /// # Errors
     ///
     /// The text is no host name, with the [`HostNameReason`] and the index of the character, the
-    /// label or the name it names, or it is one that the option refuses.
+    /// label or the name it names, a label that `refuse_idn` refuses among them.
     pub fn read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<HostName, HostNameParserError> {
         let mut forms = Forms::new();
         self.judge(text.as_ref(), &mut forms).map_err(Self::error)?;
@@ -597,7 +629,7 @@ impl HostNameFormat {
     /// Reads the text and answers what the caller's function makes of the text as given and
     /// whether the name holds an A-label or a U-label. Where it holds none, the name's two forms
     /// are the text with ASCII's letters in lower case. The function is called once, after the text
-    /// is judged by the option, and never for a text refused.
+    /// is judged, and never for a text refused.
     ///
     /// # Errors
     ///
@@ -638,8 +670,8 @@ impl HostNameFormat {
     ///
     /// # Errors
     ///
-    /// The option refuses the name, as a read of it refuses it:
-    /// [`HostNameParserError::Constraint`]. Nothing is appended.
+    /// `refuse_idn` refuses the name, which holds a U-label, as a read of the text written refuses
+    /// it: [`HostNameReason::InternationalizedLabel`], with no index. Nothing is appended.
     pub fn write<S: Sink>(&self, sink: &mut S, name: &HostName) -> Result<(), HostNameParserError> {
         self.held(name.is_internationalized())
             .map_err(Self::error)?;
@@ -683,10 +715,10 @@ impl Default for HostNameFormat {
 }
 
 impl HostNameFormatBuilder {
-    /// Where `false`, admits only a name with no A-label and no U-label, which is a name of
-    /// ASCII labels alone. Where `true`, or not set, admits any name.
-    pub const fn allow_idn(mut self, allow: bool) -> Self {
-        self.allow_idn = Some(allow);
+    /// Where `true`, refuses a name with an A-label or a U-label, reading a name of ASCII labels
+    /// alone that are no A-labels. Where `false`, or not set, reads any name.
+    pub const fn refuse_idn(mut self, refuse: bool) -> Self {
+        self.refuse_idn = refuse;
         self
     }
 
@@ -698,7 +730,7 @@ impl HostNameFormatBuilder {
     /// as every other is, and an option that does can be added.
     pub const fn build(self) -> Result<HostNameFormat, BuildError> {
         Ok(HostNameFormat {
-            allow_idn: !matches!(self.allow_idn, Some(false)),
+            refuse_idn: self.refuse_idn,
         })
     }
 }

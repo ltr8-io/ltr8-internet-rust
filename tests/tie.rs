@@ -237,7 +237,7 @@ enum Endpoint {
 #[test]
 fn a_host_and_port_and_a_reference_are_bound_by_their_types() {
     let format = HostPortFormat::builder()
-        .allow_no_port(false)
+        .refuse_no_port(true)
         .min_port(1)
         .build()
         .unwrap();
@@ -300,7 +300,7 @@ fn a_host_and_port_and_a_reference_are_bound_by_their_types() {
     // A reference of a schema's facets: its schemes and no fragment.
     let format = IriFormat::builder()
         .schemes(&["https"])
-        .allow_fragment(false)
+        .refuse_fragment(true)
         .build()
         .unwrap();
     let reader = format.clone();
@@ -322,6 +322,6 @@ fn a_host_and_port_and_a_reference_are_bound_by_their_types() {
     assert!(read("http://example.com/").is_err());
     let other = IriFormat::STANDARD.read("https://example.com/#f").unwrap();
     let refused = write(&mut text, &other).unwrap_err();
-    assert!(matches!(refused.error, IriParserError::Constraint { .. }));
+    assert!(matches!(refused.error, IriParserError::Syntax { .. }));
     assert_eq!(text, "https://example.com/a?b");
 }

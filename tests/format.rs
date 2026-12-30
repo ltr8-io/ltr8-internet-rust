@@ -6,13 +6,13 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 use ltr8_internet::{
     AddressConstraint, AddressParserError, AddressReason, EuiError, EuiFormat, EuiReason, EuiWidth,
-    Host, HostError, HostFormat, HostName, HostNameConstraint, HostNameFormat, HostNameParserError,
-    HostNameReason, HostParts, HostPort, HostPortConstraint, HostPortFormat, HostPortParserError,
-    HostPortReason, HostReason, Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat,
-    Ipv6AddressFormat, Ipv6Network, Ipv6NetworkFormat, Iri, IriConstraint, IriFormat, IriGrammar,
-    IriParserError, IriParts, Mailbox, MailboxConstraint, MailboxFormat, MailboxParserError,
-    MailboxReason, NetworkParserError, UnwritableReason, UriTemplate, UriTemplateConstraint,
-    UriTemplateFormat, UriTemplateParserError,
+    Host, HostError, HostFormat, HostName, HostNameFormat, HostNameParserError, HostNameReason,
+    HostParts, HostPort, HostPortFormat, HostPortParserError, HostPortReason, HostReason,
+    Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat, Ipv6AddressFormat, Ipv6Network,
+    Ipv6NetworkFormat, Iri, IriConstraint, IriFormat, IriGrammar, IriParserError, IriParts,
+    Mailbox, MailboxConstraint, MailboxFormat, MailboxParserError, MailboxReason,
+    NetworkParserError, UnwritableReason, UriTemplate, UriTemplateConstraint, UriTemplateFormat,
+    UriTemplateParserError,
 };
 
 const EUI64: EuiFormat = EuiFormat::new(EuiWidth::Eui64);
@@ -976,26 +976,45 @@ fn a_refused_write_of_a_name_or_a_reference_writes_nothing_and_answers_as_the_re
         }
         wrote
     }
-    // A name of a U-label, read where it is admitted and written where it is not.
-    let ascii = HostNameFormat::builder().allow_idn(false).build().unwrap();
-    let name: HostName = "b\u{fc}cher.example".parse().unwrap();
-    let wrote = kept(
-        |sink| ascii.write(sink, &name),
-        ascii.read("b\u{fc}cher.example").map(|_| ()),
-    );
-    assert!(matches!(
-        wrote,
-        Err(HostNameParserError::Constraint {
-            constraint: HostNameConstraint::AllowIdn,
-            ..
-        })
-    ));
-    assert!(!ascii.is_writable(&name));
+    // A name of a U-label, read where it is read and written where it is refused: the write
+    // refuses it for the read's reason, and names no index, since a value is no text. A name
+    // read from its A-labels is written as its U-labels, and refused alike.
+    let ascii = HostNameFormat::builder().refuse_idn(true).build().unwrap();
+    for spelling in ["b\u{fc}cher.example", "XN--BCHER-KVA.example"] {
+        let name: HostName = spelling.parse().unwrap();
+        let read = ascii.read(spelling).map(|_| ());
+        assert!(matches!(
+            read,
+            Err(HostNameParserError::Syntax {
+                reason: HostNameReason::InternationalizedLabel,
+                index: Some(0),
+                ..
+            })
+        ));
+        let wrote = kept_unplaced(|sink| ascii.write(sink, &name), read);
+        assert!(matches!(
+            wrote,
+            Err(HostNameParserError::Syntax {
+                reason: HostNameReason::InternationalizedLabel,
+                index: None,
+                ..
+            })
+        ));
+        assert!(!ascii.is_writable(&name));
+        // A text is written as given, and refused with the read's own error, its index among it.
+        assert_eq!(
+            kept(
+                |sink| ascii.write_str(sink, spelling),
+                ascii.read(spelling).map(|_| ())
+            ),
+            ascii.read(spelling).map(|_| ())
+        );
+    }
     // The bounds on a port, and a host and port of no port.
     let ports = HostPortFormat::builder()
         .min_port(1000)
         .max_port(2000)
-        .allow_no_port(false)
+        .refuse_no_port(true)
         .build()
         .unwrap();
     for (text, error) in [
@@ -1004,14 +1023,16 @@ fn a_refused_write_of_a_name_or_a_reference_writes_nothing_and_answers_as_the_re
             "[::1]:2001",
             Some("Bound { constraint: MaxPort, bound: 2000 }"),
         ),
-        ("a", Some("Constraint { constraint: AllowNoPort }")),
+        ("a", Some("Syntax { reason: MissingPort, index: None }")),
+        ("a:", Some("Syntax { reason: MissingPort, index: None }")),
+        ("[::1]", Some("Syntax { reason: MissingPort, index: None }")),
         ("a:1500", None),
     ] {
         let host_port: HostPort = text.parse().unwrap();
         let read = ports.read(text).map(|_| ());
-        let wrote = kept(|sink| ports.write(sink, &host_port), read);
+        let wrote = kept_unplaced(|sink| ports.write(sink, &host_port), read);
         assert_eq!(wrote.err().map(|e| format!("{e:?}")).as_deref(), error);
-        let by_parts = kept(
+        let by_parts = kept_unplaced(
             |sink| ports.write_parts(sink, parts_of(host_port.host()), host_port.port()),
             wrote,
         );
@@ -1035,23 +1056,73 @@ fn a_refused_write_of_a_name_or_a_reference_writes_nothing_and_answers_as_the_re
         ));
         assert_eq!(sink, "kept");
     }
-    // A name's `idn` is not read: the text says it.
+    // A name's `idn` is not read: the text says it, and is judged as a read judges it, at the
+    // internationalized label's start in the name's text, before the port's absence.
     let mut sink = String::new();
-    let refused = ascii_ports().write_parts(
-        &mut sink,
-        HostParts::Name {
-            text: "b\u{fc}cher.example",
-            idn: false,
-        },
-        Some(1),
-    );
-    assert!(matches!(
-        refused,
-        Err(HostPortParserError::Constraint {
-            constraint: HostPortConstraint::AllowIdn,
-            ..
-        })
-    ));
+    let both = HostPortFormat::builder()
+        .refuse_idn(true)
+        .refuse_no_port(true)
+        .build()
+        .unwrap();
+    for format in [ascii_ports(), both] {
+        let refused = format.write_parts(
+            &mut sink,
+            HostParts::Name {
+                text: "a.b\u{fc}cher.example",
+                idn: false,
+            },
+            None,
+        );
+        assert_eq!(
+            refused,
+            format.read("a.b\u{fc}cher.example").map(|_| ()),
+            "{format:?}"
+        );
+        assert!(matches!(
+            refused,
+            Err(HostPortParserError::Syntax {
+                reason: HostPortReason::Host(HostReason::InternationalizedLabel),
+                index: Some(2),
+                ..
+            })
+        ));
+        assert!(!format.is_writable_parts(
+            HostParts::Name {
+                text: "a.b\u{fc}cher.example",
+                idn: false,
+            },
+            Some(1)
+        ));
+    }
+    assert!(sink.is_empty());
+    // A value's host that is a name of an A-label is refused for the read's reason, with no index,
+    // before its port's absence; an address is no name.
+    let both = HostPortFormat::builder()
+        .refuse_idn(true)
+        .refuse_no_port(true)
+        .build()
+        .unwrap();
+    for (text, error) in [
+        (
+            "xn--bcher-kva.example",
+            "Syntax { reason: Host(InternationalizedLabel), index: None }",
+        ),
+        (
+            "xn--bcher-kva.example:1",
+            "Syntax { reason: Host(InternationalizedLabel), index: None }",
+        ),
+        ("example", "Syntax { reason: MissingPort, index: None }"),
+        ("[::1]", "Syntax { reason: MissingPort, index: None }"),
+        ("1.2.3.4:", "Syntax { reason: MissingPort, index: None }"),
+    ] {
+        let host_port: HostPort = text.parse().unwrap();
+        let wrote = kept_unplaced(
+            |sink| both.write(sink, &host_port),
+            both.read(text).map(|_| ()),
+        );
+        assert_eq!(format!("{:?}", wrote.unwrap_err()), error, "{text}");
+        assert!(!both.is_writable(&host_port));
+    }
     assert!(
         HostNameFormat::STANDARD.is_writable(&"a".parse().unwrap())
             && HostFormat::STANDARD.is_writable(&"::1".parse().unwrap())
@@ -1103,16 +1174,42 @@ fn a_refused_write_of_a_name_or_a_reference_writes_nothing_and_answers_as_the_re
             ..
         })
     ));
-    let relative = IriFormat::STANDARD.read("/a").unwrap();
-    let absolute = IriFormat::builder().allow_relative(false).build().unwrap();
-    assert!(matches!(
-        absolute.write(&mut String::new(), &relative),
-        Err(IriParserError::Constraint {
-            constraint: IriConstraint::AllowRelative,
-            scheme_end: None,
-            ..
-        })
-    ));
+    // A reference is written as its text, so its write refuses it as a read of the text does,
+    // index and all: the four options' reasons before `schemes`.
+    let relative = IriFormat::STANDARD.read("/a#f").unwrap();
+    for (format, error) in [
+        (
+            IriFormat::builder().refuse_relative(true).build().unwrap(),
+            "Syntax { reason: MissingScheme, index: 0 }",
+        ),
+        (
+            IriFormat::builder().refuse_fragment(true).build().unwrap(),
+            "Syntax { reason: Fragment, index: 2 }",
+        ),
+        (
+            IriFormat::builder()
+                .refuse_fragment(true)
+                .schemes(&["s"])
+                .build()
+                .unwrap(),
+            "Syntax { reason: Fragment, index: 2 }",
+        ),
+        (
+            IriFormat::builder()
+                .refuse_relative(true)
+                .refuse_fragment(true)
+                .build()
+                .unwrap(),
+            "Syntax { reason: MissingScheme, index: 0 }",
+        ),
+    ] {
+        let wrote = kept(
+            |sink| format.write(sink, &relative),
+            format.read("/a#f").map(|_| ()),
+        );
+        assert_eq!(format!("{:?}", wrote.unwrap_err()), error);
+        assert!(!format.is_writable(&relative));
+    }
     let iri = IriFormat::STANDARD.read("http://\u{e9}").unwrap();
     let uri = IriFormat::new(IriGrammar::Uri);
     let wrote = kept(
@@ -1142,7 +1239,34 @@ fn a_refused_write_of_a_name_or_a_reference_writes_nothing_and_answers_as_the_re
 }
 
 fn ascii_ports() -> HostPortFormat {
-    HostPortFormat::builder().allow_idn(false).build().unwrap()
+    HostPortFormat::builder().refuse_idn(true).build().unwrap()
+}
+
+/// An answer as it is shown, but that a syntax refusal's index is none.
+fn unplaced(answer: &impl core::fmt::Debug) -> String {
+    let shown = format!("{answer:?}");
+    match shown.find("index: Some(") {
+        Some(at) => {
+            let end = at + shown[at..].find(')').unwrap() + 1;
+            format!("{}index: None{}", &shown[..at], &shown[end..])
+        }
+        None => shown,
+    }
+}
+
+/// What a write of a value answers where it refuses: the read's refusal of its text, but that a
+/// syntax refusal names no index, since a value is no text. Nothing is appended.
+fn kept_unplaced<E: core::fmt::Debug>(
+    write: impl Fn(&mut String) -> Result<(), E>,
+    read: Result<(), E>,
+) -> Result<(), E> {
+    let mut sink = String::from("kept");
+    let wrote = write(&mut sink);
+    assert_eq!(format!("{wrote:?}"), unplaced(&read));
+    if wrote.is_err() {
+        assert_eq!(sink, "kept");
+    }
+    wrote
 }
 
 /// A length is refused with the text's count of code points, which the read counts once it
@@ -1277,22 +1401,22 @@ fn a_mailbox_is_judged_by_its_length_only_with_a_dot_atom_domain() {
 #[test]
 fn a_name_or_reference_format_built_again_is_equal_and_one_of_nothing_is_not_made() {
     let ports = HostPortFormat::builder()
-        .allow_idn(false)
+        .refuse_idn(true)
         .min_port(1)
         .build()
         .unwrap();
     assert_eq!(
         (
-            ports.allow_idn(),
-            ports.allow_no_port(),
+            ports.refuse_idn(),
+            ports.refuse_no_port(),
             ports.min_port(),
             ports.max_port()
         ),
-        (false, true, 1, 65535)
+        (true, false, 1, 65535)
     );
     let again = HostPortFormat::builder()
-        .allow_idn(ports.allow_idn())
-        .allow_no_port(ports.allow_no_port())
+        .refuse_idn(ports.refuse_idn())
+        .refuse_no_port(ports.refuse_no_port())
         .min_port(ports.min_port())
         .max_port(ports.max_port())
         .build();
@@ -1306,7 +1430,15 @@ fn a_name_or_reference_format_built_again_is_equal_and_one_of_nothing_is_not_mad
     );
     assert_eq!(HostPortFormat::default(), HostPortFormat::STANDARD);
     assert_eq!(HostNameFormat::default(), HostNameFormat::STANDARD);
-    assert!(HostNameFormat::STANDARD.allow_idn());
+    assert!(!HostNameFormat::STANDARD.refuse_idn());
+    let names = HostNameFormat::builder().refuse_idn(true).build().unwrap();
+    assert!(names.refuse_idn());
+    assert_eq!(
+        HostNameFormat::builder()
+            .refuse_idn(names.refuse_idn())
+            .build(),
+        Ok(names)
+    );
     assert_eq!(HostFormat::default(), HostFormat::STANDARD);
     assert_eq!(MailboxFormat::default(), MailboxFormat::STANDARD);
     assert_eq!(UriTemplateFormat::default(), UriTemplateFormat::STANDARD);
@@ -1317,9 +1449,9 @@ fn a_name_or_reference_format_built_again_is_equal_and_one_of_nothing_is_not_mad
         .grammar(IriGrammar::Uri)
         .min_length(2)
         .max_length(100)
-        .allow_relative(false)
+        .refuse_relative(true)
         .schemes(&["HTTP", "https", "http"])
-        .allow_fragment(false)
+        .refuse_fragment(true)
         .build()
         .unwrap();
     let schemes: Vec<&str> = iri
@@ -1333,9 +1465,9 @@ fn a_name_or_reference_format_built_again_is_equal_and_one_of_nothing_is_not_mad
         .grammar(iri.grammar())
         .min_length(iri.min_length())
         .max_length(iri.max_length())
-        .allow_relative(iri.allow_relative())
+        .refuse_relative(iri.refuse_relative())
         .schemes(&schemes)
-        .allow_fragment(iri.allow_fragment())
+        .refuse_fragment(iri.refuse_fragment())
         .build();
     assert_eq!(again.as_ref(), Ok(&iri));
     let template = UriTemplateFormat::builder()
@@ -2191,16 +2323,16 @@ fn a_network_of_an_option_is_read_to_its_last_bit() {
     }
 }
 
-/// A write of a host and port judges the options in the read's order: `allow_idn`,
-/// `allow_no_port`, `min_port` and then `max_port`. Each is a case of the hub's
+/// A write of a host and port judges the options in the read's order: `refuse_idn`,
+/// `refuse_no_port`, `min_port` and then `max_port`. Each is a case of the hub's
 /// `writing-options.json` whose value two options or more refuse; each writes nothing, by value
-/// and by parts, and answers as the read of the value's text.
+/// and by parts, and answers as the read of the value's text, a reason with no index by value.
 #[test]
 fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
     type Case<'a> = (
         &'a str,
-        Option<bool>,
-        Option<bool>,
+        bool,
+        bool,
         Option<u16>,
         Option<u16>,
         &'a str,
@@ -2209,8 +2341,8 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
     let cases: &[Case] = &[
         (
             "writing-options.host-port.31",
-            None,
-            None,
+            false,
+            false,
             Some(80),
             Some(80),
             "example.com:79",
@@ -2218,8 +2350,8 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
         ),
         (
             "writing-options.host-port.33",
-            None,
-            None,
+            false,
+            false,
             Some(80),
             Some(80),
             "example.com:81",
@@ -2227,8 +2359,8 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
         ),
         (
             "writing-options.host-port.43",
-            None,
-            None,
+            false,
+            false,
             Some(1024),
             Some(8080),
             "example.com:80",
@@ -2236,8 +2368,8 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
         ),
         (
             "writing-options.host-port.46",
-            None,
-            None,
+            false,
+            false,
             Some(1024),
             Some(8080),
             "example.com:9000",
@@ -2245,8 +2377,8 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
         ),
         (
             "writing-options.host-port.47",
-            None,
-            None,
+            false,
+            false,
             Some(1024),
             Some(8080),
             "192.0.2.1:1023",
@@ -2254,8 +2386,8 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
         ),
         (
             "writing-options.host-port.48",
-            None,
-            None,
+            false,
+            false,
             Some(1024),
             Some(8080),
             "192.0.2.1:8081",
@@ -2263,8 +2395,8 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
         ),
         (
             "writing-options.host-port.49",
-            None,
-            None,
+            false,
+            false,
             Some(1024),
             Some(8080),
             "[2001:db8::1]:1023",
@@ -2272,44 +2404,44 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
         ),
         (
             "writing-options.host-port.51",
-            Some(false),
-            Some(false),
+            true,
+            true,
             None,
             None,
             "b\u{fc}cher.example",
-            "Constraint { constraint: AllowIdn",
+            "Syntax { reason: Host(InternationalizedLabel), index: None }",
         ),
         (
             "writing-options.host-port.52",
-            Some(false),
-            Some(false),
+            true,
+            true,
             None,
             None,
             "example.com",
-            "Constraint { constraint: AllowNoPort",
+            "Syntax { reason: MissingPort, index: None }",
         ),
         (
             "writing-options.host-port.53",
-            Some(false),
-            Some(false),
+            true,
+            true,
             None,
             None,
             "b\u{fc}cher.example:80",
-            "Constraint { constraint: AllowIdn",
+            "Syntax { reason: Host(InternationalizedLabel), index: None }",
         ),
         (
             "writing-options.host-port.54",
-            Some(false),
-            None,
+            true,
+            false,
             Some(1024),
             None,
             "b\u{fc}cher.example:80",
-            "Constraint { constraint: AllowIdn",
+            "Syntax { reason: Host(InternationalizedLabel), index: None }",
         ),
         (
             "writing-options.host-port.55",
-            Some(false),
-            None,
+            true,
+            false,
             Some(1024),
             None,
             "example.com:80",
@@ -2317,26 +2449,26 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
         ),
         (
             "writing-options.host-port.56",
-            Some(false),
-            None,
+            true,
+            false,
             Some(1024),
             None,
             "b\u{fc}cher.example",
-            "Constraint { constraint: AllowIdn",
+            "Syntax { reason: Host(InternationalizedLabel), index: None }",
         ),
         (
             "writing-options.host-port.57",
-            None,
-            Some(false),
+            false,
+            true,
             None,
             Some(1023),
             "example.com",
-            "Constraint { constraint: AllowNoPort",
+            "Syntax { reason: MissingPort, index: None }",
         ),
         (
             "writing-options.host-port.58",
-            None,
-            Some(false),
+            false,
+            true,
             None,
             Some(1023),
             "example.com:1024",
@@ -2344,26 +2476,26 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
         ),
         (
             "writing-options.host-port.60",
-            Some(false),
-            Some(false),
+            true,
+            true,
             Some(1024),
             Some(8080),
             "b\u{fc}cher.example",
-            "Constraint { constraint: AllowIdn",
+            "Syntax { reason: Host(InternationalizedLabel), index: None }",
         ),
         (
             "writing-options.host-port.61",
-            Some(false),
-            Some(false),
+            true,
+            true,
             Some(1024),
             Some(8080),
             "example.com",
-            "Constraint { constraint: AllowNoPort",
+            "Syntax { reason: MissingPort, index: None }",
         ),
         (
             "writing-options.host-port.62",
-            Some(false),
-            Some(false),
+            true,
+            true,
             Some(1024),
             Some(8080),
             "example.com:80",
@@ -2371,8 +2503,8 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
         ),
         (
             "writing-options.host-port.63",
-            Some(false),
-            Some(false),
+            true,
+            true,
             Some(1024),
             Some(8080),
             "example.com:9000",
@@ -2380,22 +2512,18 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
         ),
         (
             "writing-options.host-port.65",
-            Some(false),
-            Some(false),
+            true,
+            true,
             Some(1024),
             Some(8080),
             "b\u{fc}cher.example:9000",
-            "Constraint { constraint: AllowIdn",
+            "Syntax { reason: Host(InternationalizedLabel), index: None }",
         ),
     ];
     for &(id, idn, no_port, min, max, text, error) in cases {
-        let mut builder = HostPortFormat::builder();
-        if let Some(idn) = idn {
-            builder = builder.allow_idn(idn);
-        }
-        if let Some(no_port) = no_port {
-            builder = builder.allow_no_port(no_port);
-        }
+        let mut builder = HostPortFormat::builder()
+            .refuse_idn(idn)
+            .refuse_no_port(no_port);
         if let Some(min) = min {
             builder = builder.min_port(min);
         }
@@ -2405,18 +2533,341 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
         let format = builder.build().unwrap();
         let value = HostPortFormat::STANDARD.read(text).unwrap();
         let mut sink = String::from("kept");
-        let wrote = format.write(&mut sink, &value).unwrap_err();
-        assert!(format!("{wrote:?}").starts_with(error), "{id}: {wrote:?}");
+        let wrote = kept_unplaced(
+            |sink| format.write(sink, &value),
+            format.read(text).map(|_| ()),
+        )
+        .unwrap_err();
+        assert_eq!(format!("{wrote:?}"), error, "{id}");
+        // A name's text given as parts is judged as a text, so its refusal is the read's, index
+        // and all, at the label's place in the name's text.
         let parts = parts_of(value.host());
+        let by_parts = format.write_parts(&mut sink, parts, value.port());
         assert_eq!(
-            format.write_parts(&mut sink, parts, value.port()),
-            Err(wrote),
+            unplaced(&by_parts),
+            format!("{:?}", Err::<(), _>(wrote)),
             "{id}"
         );
-        assert_eq!(format.write_str(&mut sink, text), Err(wrote), "{id}");
-        assert_eq!(format.read(text).map(|_| ()), Err(wrote), "{id}");
+        assert_eq!(
+            format.write_str(&mut sink, text),
+            format.read(text).map(|_| ()),
+            "{id}"
+        );
         assert!(!format.is_writable(&value), "{id}");
         assert!(!format.is_writable_parts(parts, value.port()), "{id}");
         assert_eq!(sink, "kept", "{id}");
     }
+}
+
+/// The four options that narrow a read refuse as syntax, each at its place in the reasons' order:
+/// the edges of the hub's `choice-host-name`, `host-port-options` and `reference-options`, beside
+/// the format without the option, which reads the text or refuses it for what it is.
+#[test]
+fn the_four_options_refuse_as_syntax_in_the_order_of_the_reasons() {
+    fn shown<T, E: core::fmt::Debug>(answer: Result<T, E>) -> String {
+        answer.map_or_else(|e| format!("{e:?}"), |_| "read".to_owned())
+    }
+    let long_one = format!("{}\u{e9}.example", "a".repeat(58));
+    let long_too = "\u{e9}".repeat(60);
+    let too_long_name = format!("{}.b\u{fc}cher", vec!["a".repeat(63); 4].join("."));
+    let idn = HostNameFormat::builder().refuse_idn(true).build().unwrap();
+    let mut wrong = Vec::new();
+    let name_cases: &[(&[u8], &str, &str)] = &[
+        (
+            b"xn--a.example",
+            "CharacterNotPermitted, index: Some(0)",
+            "InternationalizedLabel, index: Some(0)",
+        ),
+        (
+            "B\u{dc}CHER.example".as_bytes(),
+            "CharacterNotPermitted, index: Some(1)",
+            "InternationalizedLabel, index: Some(0)",
+        ),
+        (
+            b"XN--BCHER-KVA.example",
+            "read",
+            "InternationalizedLabel, index: Some(0)",
+        ),
+        (
+            b"a.xN--bcher-kva",
+            "read",
+            "InternationalizedLabel, index: Some(2)",
+        ),
+        (
+            long_one.as_bytes(),
+            "LabelTooLong, index: Some(0)",
+            "InternationalizedLabel, index: Some(0)",
+        ),
+        (
+            long_too.as_bytes(),
+            "LabelTooLong, index: Some(0)",
+            "LabelTooLong, index: Some(0)",
+        ),
+        (
+            b"ab--c.example",
+            "ReservedHyphens, index: Some(2)",
+            "ReservedHyphens, index: Some(2)",
+        ),
+        (
+            "b\u{fc}cher.example.".as_bytes(),
+            "TrailingDot, index: Some(15)",
+            "TrailingDot, index: Some(15)",
+        ),
+        (
+            "b\u{fc}cher%41".as_bytes(),
+            "PercentEncoded, index: Some(7)",
+            "PercentEncoded, index: Some(7)",
+        ),
+        (
+            "b\u{fc}cher..a".as_bytes(),
+            "EmptyLabel, index: Some(8)",
+            "InternationalizedLabel, index: Some(0)",
+        ),
+        (
+            b"a_b..c",
+            "LabelCharacter, index: Some(1)",
+            "LabelCharacter, index: Some(1)",
+        ),
+        (
+            "a..b\u{fc}cher".as_bytes(),
+            "EmptyLabel, index: Some(2)",
+            "EmptyLabel, index: Some(2)",
+        ),
+        (
+            "a.b\u{fc}cher.1".as_bytes(),
+            "LastLabelDigit, index: Some(10)",
+            "InternationalizedLabel, index: Some(2)",
+        ),
+        (
+            b"a.b\xff",
+            "CharacterNotPermitted, index: Some(3)",
+            "InternationalizedLabel, index: Some(2)",
+        ),
+        (
+            b"a.\xed\xa0\x80b",
+            "CharacterNotPermitted, index: Some(2)",
+            "InternationalizedLabel, index: Some(2)",
+        ),
+        (
+            too_long_name.as_bytes(),
+            "NameTooLong, index: None",
+            "InternationalizedLabel, index: Some(256)",
+        ),
+        (b"example.com", "read", "read"),
+    ];
+    for &(text, without, with) in name_cases {
+        let said = |answer: String| answer.replace("Syntax { reason: ", "").replace(" }", "");
+        let got = (
+            said(shown(HostNameFormat::STANDARD.read(text))),
+            said(shown(idn.read(text))),
+        );
+        if got != (without.to_owned(), with.to_owned()) {
+            wrong.push(format!("{:?}: {got:?}", String::from_utf8_lossy(text)));
+        }
+    }
+    // A host and port: the delimiters, then the host, read under refuse_idn, then a port's absence,
+    // then its characters and its value.
+    let ports = |idn: bool, no_port: bool| {
+        HostPortFormat::builder()
+            .refuse_idn(idn)
+            .refuse_no_port(no_port)
+            .max_port(1000)
+            .build()
+            .unwrap()
+    };
+    let port_cases: &[(&str, bool, bool, &str)] = &[
+        (
+            "b\u{fc}cher.example:80",
+            true,
+            false,
+            "Host(InternationalizedLabel), index: Some(0)",
+        ),
+        (
+            "a.b\u{fc}cher:x",
+            true,
+            false,
+            "Host(InternationalizedLabel), index: Some(2)",
+        ),
+        ("a.b\u{fc}cher:x", false, false, "Port, index: Some(10)"),
+        (
+            "b\u{fc}cher::",
+            true,
+            true,
+            "UnbracketedIpv6, index: Some(8)",
+        ),
+        (
+            "b\u{fc}cher",
+            true,
+            true,
+            "Host(InternationalizedLabel), index: Some(0)",
+        ),
+        ("a b", false, true, "Host(LabelCharacter), index: Some(1)"),
+        ("[::1]:80", true, true, "read"),
+        ("192.0.2.1:80", true, true, "read"),
+        ("example.com", false, true, "MissingPort, index: Some(11)"),
+        ("example.com:", false, true, "MissingPort, index: Some(12)"),
+        ("example.com:x", false, true, "Port, index: Some(12)"),
+        (
+            "example.com:99999",
+            false,
+            true,
+            "PortRange, index: Some(12)",
+        ),
+        ("[::1]", false, true, "MissingPort, index: Some(5)"),
+        ("[::1]:", false, true, "MissingPort, index: Some(6)"),
+        ("[::1", false, true, "UnclosedIpLiteral, index: Some(0)"),
+        (
+            "example.com:2000",
+            false,
+            true,
+            "Bound { constraint: MaxPort, bound: 1000",
+        ),
+        ("example.com", false, false, "read"),
+    ];
+    for &(text, idn, no_port, error) in port_cases {
+        let answer = shown(ports(idn, no_port).read(text));
+        let said = answer.replace("Syntax { reason: ", "").replace(" }", "");
+        if said != error {
+            wrong.push(format!("{text:?}: {said:?}"));
+        }
+    }
+    // The host's refusal under refuse_idn is held as the reason HOST carries.
+    assert!(matches!(
+        ports(true, false).read("a.xn--bcher-kva:80"),
+        Err(HostPortParserError::Syntax {
+            reason: HostPortReason::Host(HostReason::InternationalizedLabel),
+            index: Some(2),
+            ..
+        })
+    ));
+    assert_eq!(
+        HostPortReason::Host(HostReason::InternationalizedLabel).code(),
+        "HOST"
+    );
+    assert_eq!(HostPortReason::MissingPort.code(), "MISSING_PORT");
+    // A reference: NON_ASCII of the URI grammar first, then a scheme's absence, before every
+    // component; a fragment after every fault before its `#`, and before every fault after it.
+    let reference = |grammar, relative: bool, fragment: bool, schemes: bool| {
+        let mut builder = IriFormat::builder()
+            .grammar(grammar)
+            .refuse_relative(relative)
+            .refuse_fragment(fragment);
+        if schemes {
+            builder = builder.schemes(&["s"]);
+        }
+        builder.build().unwrap()
+    };
+    let iri = IriGrammar::Iri;
+    let uri = IriGrammar::Uri;
+    // A text, the grammar, `refuse_relative`, `refuse_fragment`, whether `schemes` is set, and
+    // the answer.
+    type Case<'a> = (&'a [u8], IriGrammar, bool, bool, bool, &'a str);
+    let reference_cases: &[Case] = &[
+        (b"a", iri, true, false, false, "MissingScheme, index: 0"),
+        (
+            b"//example.com/",
+            iri,
+            true,
+            false,
+            false,
+            "MissingScheme, index: 0",
+        ),
+        (b"", iri, true, false, false, "MissingScheme, index: 0"),
+        (
+            b"ht tp://x",
+            iri,
+            true,
+            false,
+            false,
+            "MissingScheme, index: 0",
+        ),
+        (
+            b"ht tp://x",
+            iri,
+            false,
+            false,
+            false,
+            "ColonInFirstSegment, index: 5",
+        ),
+        (
+            "\u{e9}".as_bytes(),
+            uri,
+            true,
+            false,
+            false,
+            "NonAscii, index: 0",
+        ),
+        (
+            "\u{e9}".as_bytes(),
+            iri,
+            true,
+            false,
+            false,
+            "MissingScheme, index: 0",
+        ),
+        (b"#f", iri, true, true, false, "MissingScheme, index: 0"),
+        (b"#f", iri, false, true, true, "Fragment, index: 0"),
+        (
+            b"#f",
+            iri,
+            false,
+            false,
+            true,
+            "Constraint { constraint: Schemes, scheme_end: None",
+        ),
+        (b"s:a#b", iri, true, true, false, "Fragment, index: 3"),
+        (b"s:a#", iri, false, true, false, "Fragment, index: 3"),
+        (b"s:a##", iri, false, true, false, "Fragment, index: 3"),
+        (b"s:?q#f", iri, false, true, false, "Fragment, index: 4"),
+        (b"s:a b#", iri, false, true, false, "Character, index: 3"),
+        (b"s:?a b#", iri, false, true, false, "Character, index: 4"),
+        (b"s:a#a b", iri, false, true, false, "Fragment, index: 3"),
+        (
+            "s:#\u{e9}".as_bytes(),
+            uri,
+            false,
+            true,
+            false,
+            "NonAscii, index: 3",
+        ),
+        (
+            "s:#\u{e9}".as_bytes(),
+            iri,
+            false,
+            true,
+            false,
+            "Fragment, index: 2",
+        ),
+        (b"s:a#\xbf", iri, false, true, false, "Fragment, index: 3"),
+        (
+            b"s:a#\xbf",
+            iri,
+            false,
+            false,
+            false,
+            "NotUcschar, index: 4",
+        ),
+        (b"s:a", iri, true, true, true, "read"),
+    ];
+    for &(text, grammar, relative, fragment, schemes, error) in reference_cases {
+        let answer = shown(reference(grammar, relative, fragment, schemes).read(text));
+        let said = answer.replace("Syntax { reason: ", "").replace(" }", "");
+        if said != error {
+            wrong.push(format!("{:?}: {said:?}", String::from_utf8_lossy(text)));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // A length is judged before them.
+    let short = IriFormat::builder()
+        .refuse_fragment(true)
+        .max_length(2)
+        .build()
+        .unwrap();
+    assert!(matches!(
+        short.read("s:a#f"),
+        Err(IriParserError::Length {
+            constraint: IriConstraint::MaxLength,
+            ..
+        })
+    ));
 }

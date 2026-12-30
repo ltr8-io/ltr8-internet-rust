@@ -5,11 +5,11 @@ use std::error::Error;
 
 use ltr8_internet::{
     AddressConstraint, AddressReason, EuiFormat, EuiReason, EuiWidth, ExpansionReason,
-    HostNameConstraint, HostNameFormat, HostNameReason, HostPortConstraint, HostPortFormat,
-    HostReason, Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat, Ipv6AddressFormat,
-    Ipv6NetworkFormat, IriConstraint, IriFormat, IriGrammar, IriReason, MailboxConstraint,
-    MailboxFormat, MailboxReason, NetworkConstraint, NetworkReason, PunycodeReason,
-    UnwritableReason, UriTemplateConstraint, UriTemplateFormat, UriTemplateReason, decode_punycode,
+    HostNameFormat, HostNameReason, HostPortConstraint, HostPortFormat, HostReason,
+    Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat, Ipv6AddressFormat, Ipv6NetworkFormat,
+    IriConstraint, IriFormat, IriGrammar, IriReason, MailboxConstraint, MailboxFormat,
+    MailboxReason, NetworkConstraint, NetworkReason, PunycodeReason, UnwritableReason,
+    UriTemplateConstraint, UriTemplateFormat, UriTemplateReason, decode_punycode,
 };
 
 /// A marker that no message of the library holds, and that every text below does.
@@ -240,12 +240,61 @@ fn a_refusal_says_its_reason_and_its_place() {
     let error = HostNameFormat::STANDARD.read("\u{e9}.example");
     assert!(error.is_ok());
     let error = ltr8_internet::HostNameFormat::builder()
-        .allow_idn(false)
+        .refuse_idn(true)
         .build()
         .unwrap()
-        .read("\u{e9}.example")
+        .read("a.\u{e9}.example")
         .unwrap_err();
-    assert_eq!(error.to_string(), "the allow_idn option refuses it");
+    assert_eq!(
+        error.to_string(),
+        "an internationalized label, which the refuse_idn option refuses, at byte 2"
+    );
+    let name = HostNameFormat::STANDARD.read("\u{e9}.example").unwrap();
+    let error = ltr8_internet::HostNameFormat::builder()
+        .refuse_idn(true)
+        .build()
+        .unwrap()
+        .write(&mut String::new(), &name)
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "an internationalized label, which the refuse_idn option refuses"
+    );
+    assert_eq!(
+        format!("{error:?}"),
+        "Syntax { reason: InternationalizedLabel, index: None }"
+    );
+    let error = HostPortFormat::builder()
+        .refuse_idn(true)
+        .build()
+        .unwrap()
+        .read("a.xn--bcher-kva:80")
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the host is refused: an internationalized label, which the refuse_idn option refuses, \
+         at byte 2"
+    );
+    let error = IriFormat::builder()
+        .refuse_relative(true)
+        .build()
+        .unwrap()
+        .read("//a/b")
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "no scheme, which the refuse_relative option refuses, at byte 0"
+    );
+    let error = IriFormat::builder()
+        .refuse_fragment(true)
+        .build()
+        .unwrap()
+        .read("s:a#b")
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "a fragment, which the refuse_fragment option refuses, at byte 3"
+    );
     let error = IriFormat::new(IriGrammar::Uri)
         .read("http://h:80x")
         .unwrap_err();
@@ -275,12 +324,15 @@ fn a_refusal_says_its_reason_and_its_place() {
         "Bound { constraint: MinPort, bound: 1000 }"
     );
     let error = HostPortFormat::builder()
-        .allow_no_port(false)
+        .refuse_no_port(true)
         .build()
         .unwrap()
         .read("a")
         .unwrap_err();
-    assert_eq!(error.to_string(), "the allow_no_port option refuses it");
+    assert_eq!(
+        error.to_string(),
+        "no port, which the refuse_no_port option refuses, at byte 1"
+    );
     let error = UriTemplateFormat::builder()
         .max_level(1)
         .build()
@@ -356,7 +408,6 @@ fn every_reason_and_every_option_has_a_name_of_its_own() {
     distinct(ExpansionReason::ALL, ExpansionReason::code, true);
     distinct(AddressConstraint::ALL, AddressConstraint::name, false);
     distinct(NetworkConstraint::ALL, NetworkConstraint::name, false);
-    distinct(HostNameConstraint::ALL, HostNameConstraint::name, false);
     distinct(MailboxConstraint::ALL, MailboxConstraint::name, false);
     distinct(IriConstraint::ALL, IriConstraint::name, false);
     distinct(
