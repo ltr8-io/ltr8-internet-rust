@@ -774,8 +774,9 @@ impl IriFormat {
     }
 
     /// Judges the text: its length in code points first, `min_length` first, then the grammar
-    /// under `refuse_relative` and `refuse_fragment`, then `schemes`. A text of `n` octets is of `n / 4` to `n` code points,
-    /// so the length settles most texts and the rest is read no further than the bound.
+    /// under `refuse_relative` and `refuse_fragment`, then `schemes`. A text of `n` octets is of
+    /// `n / 4` to `n` code points, so the length settles most texts and the rest is read no
+    /// further than the bound.
     fn judge(&self, t: &[u8]) -> Result<Parts, Judged> {
         if is_shorter_than_code_points_bytes(t, figure(self.min_length)) {
             return Err(Judged::Short);

@@ -126,13 +126,17 @@ Changed:
   is refused before IDNA's rules judge it, and the labels after it are not read, so `BÜCHER.example`
   is `INTERNATIONALIZED_LABEL` at 0 and `bücher..a` is not `EMPTY_LABEL`; under `refuse_relative`
   `ht tp://x` is `MISSING_SCHEME` at 0, and not `COLON_IN_FIRST_SEGMENT`; a refusal of the four
-  comes before `schemes`, `min_port` and `max_port`. A write of a value is refused for the same
-  reason, after the length and before the constraints, with no index, since a value is no text: a
-  host name is written as its U-labels, so one with an internationalized label is refused under
-  `refuse_idn` whatever spelling it was read from. A caller moves `allow_x(false)` to
-  `refuse_x(true)`, drops `allow_x(true)`, asks `refuse_x()` in place of `!allow_x()`, and matches
-  `Syntax { reason, .. }` of the reason above in place of `Constraint { constraint: AllowX }`. A
-  format built without the four answers every text and every value as before.
+  comes before `schemes`, `min_port` and `max_port`. A write is refused for the same reason, after
+  the length and before the constraints. A value is no text, so `write` of a host name or of a host
+  and port names no index for a reason of `refuse_idn` or `refuse_no_port`, nor `write_parts` for
+  `refuse_no_port`; `write_parts` names the index of `refuse_idn` within the name it is given, and a
+  reference's `write`, which writes the reference's text, names the index its read names, so `s:a#f`
+  under `refuse_fragment` is `FRAGMENT` at 3. A host name is written as its U-labels, so one with an
+  internationalized label is refused under `refuse_idn` whatever spelling it was read from. A caller
+  moves `allow_x(false)` to `refuse_x(true)`, drops `allow_x(true)`, asks `refuse_x()` in place of
+  `!allow_x()`, and matches `Syntax { reason, .. }` of the reason above in place of
+  `Constraint { constraint: AllowX }`. A format built without the four answers every text and every
+  value as before.
 - `min_length` and `max_length` of a mailbox, a reference and a template take a `u64`, and took a
   `usize`.
 - The reference format of no option reads an IRI. In 1.0.0 `IriParser::uri_builder()` read a URI

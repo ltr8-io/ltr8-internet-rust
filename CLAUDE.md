@@ -32,9 +32,11 @@ Five rules are the project's:
 - **The value's type is the language's, where it has one.** An address is `core::net`'s. A network,
   a name, a reference, a template and a mailbox have no type in Rust, so they are the library's.
 - **A read refuses with a typed error** that carries a stable reason and an index of bytes, or the
-  option broken, and a format's write refuses with the error its read gives, a write of a value
-  naming no index for a reason, since a value is no text. They are the contract between ports; the
-  message is this port's own. No read panics and none returns a value for a text that is wrong.
+  option broken, and a format's write refuses with the error its read gives, but that `write` of a
+  host name or of a host and port names no index for a reason of `refuse_idn` or `refuse_no_port`,
+  nor `write_parts` for `refuse_no_port`, since a value is no text (the write rule, below). They are
+  the contract between ports; the message is this port's own. No read panics and none returns a
+  value for a text that is wrong.
 - **A change starts from an issue at the hub**, which a commit and a pull request name as
   `Refs ltr8-io/ltr8-internet#N` and never close. No issue is opened here.
 - **The ports agree on `MAJOR.MINOR`, and the patch is this port's own.** `Cargo.toml` holds the
