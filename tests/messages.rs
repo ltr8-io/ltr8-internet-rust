@@ -249,20 +249,21 @@ fn a_refusal_says_its_reason_and_its_place() {
         error.to_string(),
         "an internationalized label, which the refuse_idn option refuses, at byte 2"
     );
-    let name = HostNameFormat::STANDARD.read("\u{e9}.example").unwrap();
+    let name = HostNameFormat::STANDARD.read("a.\u{e9}.example").unwrap();
     let error = ltr8_internet::HostNameFormat::builder()
         .refuse_idn(true)
         .build()
         .unwrap()
         .write(&mut String::new(), &name)
         .unwrap_err();
+    // The index is into the text the write would have appended, `a.é.example`.
     assert_eq!(
         error.to_string(),
-        "an internationalized label, which the refuse_idn option refuses"
+        "an internationalized label, which the refuse_idn option refuses, at byte 2"
     );
     assert_eq!(
         format!("{error:?}"),
-        "Syntax { reason: InternationalizedLabel, index: None }"
+        "Syntax { reason: InternationalizedLabel, index: Some(2) }"
     );
     let error = HostPortFormat::builder()
         .refuse_idn(true)
