@@ -20,7 +20,10 @@ use crate::text::{decode, hex_value};
 code_enum! {
     /// Why a text is refused as a reference. Under the URI grammar a character beyond ASCII is
     /// refused first, wherever it is. Then the delimiters are found, and each component is judged
-    /// from the left, in this order: userinfo, host, port, path, query, fragment.
+    /// from the left, in this order: userinfo, host, port, path, query, fragment. Under
+    /// `refuse_relative` a reference with no scheme is refused once the delimiters are found,
+    /// before every component; under `refuse_fragment` one with a fragment is refused in the
+    /// fragment's place, after the query and before the fragment's characters.
     IriReason, code, "reason" {
         /// Under the URI grammar, a character beyond ASCII. The index is the first.
         NonAscii = "NON_ASCII" => "a character beyond ASCII under the URI grammar",
@@ -51,6 +54,11 @@ code_enum! {
         /// No scheme or authority, and a `:` in the first path segment (RFC 3986 section 4.2). The
         /// index is the `:`.
         ColonInFirstSegment = "COLON_IN_FIRST_SEGMENT" => "a colon in the first segment of a path",
+        /// Under `refuse_relative`, a reference with no scheme. The index is 0.
+        MissingScheme = "MISSING_SCHEME" => "no scheme, which the refuse_relative option refuses",
+        /// Under `refuse_fragment`, a fragment, an empty one among them. The index is the first
+        /// `#`.
+        Fragment = "FRAGMENT" => "a fragment, which the refuse_fragment option refuses",
     }
 }
 
@@ -62,12 +70,8 @@ code_enum! {
         MinLength = "min_length" => "the text is shorter than min_length",
         /// The text is longer than `max_length`, which is 8,192 where it is not set.
         MaxLength = "max_length" => "the text is longer than max_length",
-        /// The reference has no scheme, which `allow_relative` set to `false` refuses.
-        AllowRelative = "allow_relative" => "the reference has no scheme",
         /// The reference's scheme is none of `schemes`, or it has none.
         Schemes = "schemes" => "the scheme is none of the schemes",
-        /// The reference has a fragment, which `allow_fragment` set to `false` refuses.
-        AllowFragment = "allow_fragment" => "the reference has a fragment",
     }
 }
 
@@ -75,7 +79,7 @@ code_enum! {
 /// every read and write of an [`IriFormat`] answers when it refuses.
 ///
 /// It holds nothing of the text, so it is safe to log: a reason and an index, which length, the
-/// text's count of code points and the bound, or which option and where the scheme ends. A text
+/// text's count of code points and the bound, or the option and where the scheme ends. A text
 /// past `max_length` or short of `min_length` is refused for its length, whatever else is wrong
 /// with it, and is told from a malformed one by the variant. Every variant is `#[non_exhaustive]`,
 /// and a program cannot make one:
@@ -115,7 +119,8 @@ code_enum! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum IriParserError {
-    /// The text is no reference of the format's grammar.
+    /// The text is no reference of the format's grammar, or one that `refuse_relative` or
+    /// `refuse_fragment` refuses.
     #[non_exhaustive]
     Syntax {
         /// What is wrong.
@@ -135,11 +140,10 @@ pub enum IriParserError {
         /// The bound in force, in code points: the option's figure, and nothing of the text.
         bound: u64,
     },
-    /// The reference is one that `allow_relative`, `schemes` or `allow_fragment` refuses.
+    /// The reference is one that `schemes` refuses.
     #[non_exhaustive]
     Constraint {
-        /// Which option: [`IriConstraint::AllowRelative`], [`IriConstraint::Schemes`] or
-        /// [`IriConstraint::AllowFragment`].
+        /// Which option: [`IriConstraint::Schemes`].
         constraint: IriConstraint,
         /// Where the scheme ends, at its `:`, in bytes from the start of the text read or
         /// written; `None` where the reference has no scheme.
@@ -360,8 +364,9 @@ fn authority(t: &[u8], start: usize, to: usize) -> Result<Authority, Fault> {
     Ok((userinfo, host, port))
 }
 
-/// Judges the text as a reference, by the URI grammar or the IRI grammar.
-fn scan(iri: bool, t: &[u8]) -> Result<Parts, Fault> {
+/// Judges the text as a reference, by the URI grammar or the IRI grammar, refusing one of no scheme
+/// where `refuse_relative` and one with a fragment where `refuse_fragment`.
+fn scan(iri: bool, t: &[u8], refuse_relative: bool, refuse_fragment: bool) -> Result<Parts, Fault> {
     if !iri {
         if let Some(at) = t.iter().position(|&b| b >= 0x80) {
             return Err((IriReason::NonAscii, at));
@@ -381,6 +386,9 @@ fn scan(iri: bool, t: &[u8]) -> Result<Parts, Fault> {
         if i < hier_end && t[i] == b':' {
             scheme_end = Some(i);
         }
+    }
+    if refuse_relative && scheme_end.is_none() {
+        return Err((IriReason::MissingScheme, 0));
     }
     let mut at = scheme_end.map_or(0, |colon| colon + 1);
     let (mut userinfo, mut host, mut port) = (None, None, None);
@@ -405,6 +413,9 @@ fn scan(iri: bool, t: &[u8]) -> Result<Parts, Fault> {
         characters(t, query + 1, after_query, b":@/?", true)?;
     }
     if let Some(fragment) = fragment_at {
+        if refuse_fragment {
+            return Err((IriReason::Fragment, fragment));
+        }
         characters(t, fragment + 1, end, b":@/?", false)?;
     }
     Ok(Parts {
@@ -631,17 +642,21 @@ enum Judged {
 /// | `grammar` | the references of [`IriGrammar::Iri`], the default, or of [`IriGrammar::Uri`] |
 /// | `min_length` | a text of at least this many code points, 0 or more |
 /// | `max_length` | a text of at most this many code points, 0 to 65,536, and 8,192 where it is not set |
-/// | `allow_relative` | where `false`, a reference with a scheme |
+/// | `refuse_relative` | where `true`, a reference with a scheme alone |
 /// | `schemes` | a reference whose scheme is one of the names, compared with ASCII letters folded; the list is not empty |
-/// | `allow_fragment` | where `false`, a reference with no fragment |
+/// | `refuse_fragment` | where `true`, a reference with no fragment alone |
 ///
 /// Each option is unset until it is given. The length is the code points of the text as it is
 /// written, a `%C3%A9` counting six and an `é` one, each ill-formed subpart of UTF-8 counting one
 /// (Unicode section 3.9), and is judged first, before the text is parsed: a text of a length the
 /// options refuse is refused for that, as [`IriParserError::Length`], whatever else is wrong with
-/// it. The options on the reference are judged once the text is one, in the order of the table,
-/// and the first that is broken is named, as [`IriParserError::Constraint`]. A reference of no
-/// scheme is refused by `schemes`.
+/// it. `refuse_relative` and `refuse_fragment` narrow what the grammar reads, and break no
+/// constraint: each is an [`IriParserError::Syntax`] in its place in the grammar's order.
+/// [`IriReason::MissingScheme`], at 0, is judged once the delimiters are found, after `NON_ASCII`
+/// of the URI grammar and before every component, and [`IriReason::Fragment`], at the first `#`,
+/// after every fault before the `#` and before every fault after it. `schemes` is judged once the
+/// text is a reference, and is named as [`IriParserError::Constraint`]. A reference of no scheme is
+/// refused by `schemes`.
 ///
 /// Options make no format where `schemes` is empty, where `max_length` is above 65,536, or where
 /// `min_length` is above `max_length`, set or by default.
@@ -674,9 +689,9 @@ pub struct IriFormat {
     grammar: IriGrammar,
     min_length: u64,
     max_length: u64,
-    allow_relative: bool,
+    refuse_relative: bool,
     schemes: Option<Box<[Box<str>]>>,
-    allow_fragment: bool,
+    refuse_fragment: bool,
 }
 
 /// The options of an [`IriFormat`], set one at a time. A setter that is called twice keeps the
@@ -687,9 +702,9 @@ pub struct IriFormatBuilder {
     grammar: Option<IriGrammar>,
     min_length: Option<u64>,
     max_length: Option<u64>,
-    allow_relative: Option<bool>,
+    refuse_relative: bool,
     schemes: Option<Vec<String>>,
-    allow_fragment: Option<bool>,
+    refuse_fragment: bool,
 }
 
 impl IriFormat {
@@ -703,9 +718,9 @@ impl IriFormat {
             grammar,
             min_length: 0,
             max_length: MAX_LENGTH,
-            allow_relative: true,
+            refuse_relative: false,
             schemes: None,
-            allow_fragment: true,
+            refuse_fragment: false,
         }
     }
 
@@ -715,9 +730,9 @@ impl IriFormat {
             grammar: None,
             min_length: None,
             max_length: None,
-            allow_relative: None,
+            refuse_relative: false,
             schemes: None,
-            allow_fragment: None,
+            refuse_fragment: false,
         }
     }
 
@@ -739,10 +754,10 @@ impl IriFormat {
         self.max_length
     }
 
-    /// Whether a reference may have no scheme: `true` where `allow_relative` is not set.
+    /// Whether a reference with no scheme is refused: `false` where `refuse_relative` is not set.
     #[must_use]
-    pub const fn allow_relative(&self) -> bool {
-        self.allow_relative
+    pub const fn refuse_relative(&self) -> bool {
+        self.refuse_relative
     }
 
     /// The schemes admitted, as the format holds them: folded to lower case, in order and without
@@ -752,14 +767,14 @@ impl IriFormat {
         self.schemes.as_deref()
     }
 
-    /// Whether a reference may have a fragment: `true` where `allow_fragment` is not set.
+    /// Whether a reference with a fragment is refused: `false` where `refuse_fragment` is not set.
     #[must_use]
-    pub const fn allow_fragment(&self) -> bool {
-        self.allow_fragment
+    pub const fn refuse_fragment(&self) -> bool {
+        self.refuse_fragment
     }
 
-    /// Judges the text: its length in code points first, `min_length` first, then the grammar,
-    /// then the options on the reference. A text of `n` octets is of `n / 4` to `n` code points,
+    /// Judges the text: its length in code points first, `min_length` first, then the grammar
+    /// under `refuse_relative` and `refuse_fragment`, then `schemes`. A text of `n` octets is of `n / 4` to `n` code points,
     /// so the length settles most texts and the rest is read no further than the bound.
     fn judge(&self, t: &[u8]) -> Result<Parts, Judged> {
         if is_shorter_than_code_points_bytes(t, figure(self.min_length)) {
@@ -768,11 +783,17 @@ impl IriFormat {
         if is_longer_than_code_points_bytes(t, figure(self.max_length)) {
             return Err(Judged::Long);
         }
-        let parts = scan(self.grammar == IriGrammar::Iri, t).map_err(Judged::Syntax)?;
+        let parts = scan(
+            self.grammar == IriGrammar::Iri,
+            t,
+            self.refuse_relative,
+            self.refuse_fragment,
+        )
+        .map_err(Judged::Syntax)?;
         let scheme = parts
             .scheme
             .map(|Span(from, to)| &t[from as usize..to as usize]);
-        match self.held(scheme, parts.fragment.is_some()) {
+        match self.held(scheme) {
             Some(constraint) => Err(Judged::Option(
                 constraint,
                 parts.scheme.map(|Span(_, to)| to as usize),
@@ -806,11 +827,8 @@ impl IriFormat {
         self.judge(t).map_err(|judged| self.error(t, judged))
     }
 
-    /// The first of `allow_relative`, `schemes` and `allow_fragment` that the parts break.
-    fn held(&self, scheme: Option<&[u8]>, fragment: bool) -> Option<IriConstraint> {
-        if !self.allow_relative && scheme.is_none() {
-            return Some(IriConstraint::AllowRelative);
-        }
+    /// `schemes`, where the scheme breaks it.
+    fn held(&self, scheme: Option<&[u8]>) -> Option<IriConstraint> {
         if let Some(schemes) = &self.schemes {
             let listed = scheme.is_some_and(|scheme| {
                 schemes
@@ -825,9 +843,6 @@ impl IriFormat {
                 return Some(IriConstraint::Schemes);
             }
         }
-        if !self.allow_fragment && fragment {
-            return Some(IriConstraint::AllowFragment);
-        }
         None
     }
 
@@ -839,7 +854,8 @@ impl IriFormat {
     /// # Errors
     ///
     /// The text is of a length that the options refuse, or no reference, with the [`IriReason`]
-    /// and its index, or one that the options refuse.
+    /// and its index, a reference that `refuse_relative` or `refuse_fragment` refuses among them,
+    /// or one that `schemes` refuses.
     pub fn read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<Iri, IriParserError> {
         let t = text.as_ref();
         let parts = self.checked(t)?;
@@ -987,10 +1003,10 @@ impl IriFormatBuilder {
         self
     }
 
-    /// Where `false`, admits only a reference with a scheme. Where `true`, or not set, admits a
-    /// relative reference too.
-    pub const fn allow_relative(mut self, allow: bool) -> Self {
-        self.allow_relative = Some(allow);
+    /// Where `true`, refuses a reference with no scheme, reading a reference with a scheme alone.
+    /// Where `false`, or not set, reads a relative reference too.
+    pub const fn refuse_relative(mut self, refuse: bool) -> Self {
+        self.refuse_relative = refuse;
         self
     }
 
@@ -1000,10 +1016,10 @@ impl IriFormatBuilder {
         self
     }
 
-    /// Where `false`, admits only a reference with no fragment. Where `true`, or not set, admits
-    /// one with a fragment too.
-    pub const fn allow_fragment(mut self, allow: bool) -> Self {
-        self.allow_fragment = Some(allow);
+    /// Where `true`, refuses a reference with a fragment, an empty one among them. Where `false`,
+    /// or not set, reads one with a fragment too.
+    pub const fn refuse_fragment(mut self, refuse: bool) -> Self {
+        self.refuse_fragment = refuse;
         self
     }
 
@@ -1038,9 +1054,9 @@ impl IriFormatBuilder {
             grammar: self.grammar.unwrap_or_default(),
             min_length: min,
             max_length: max,
-            allow_relative: self.allow_relative.unwrap_or(true),
+            refuse_relative: self.refuse_relative,
             schemes,
-            allow_fragment: self.allow_fragment.unwrap_or(true),
+            refuse_fragment: self.refuse_fragment,
         })
     }
 }

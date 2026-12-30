@@ -12,8 +12,8 @@ use crate::host_name::Forms;
 use crate::sink::Sink;
 use crate::text::Stack;
 
-/// Why a text is refused as a host and port, judged in this order: the delimiters, the host, the
-/// port's characters, the port's value.
+/// Why a text is refused as a host and port, judged in this order: the delimiters, the host, under
+/// `refuse_no_port` a port's absence, the port's characters, the port's value.
 ///
 /// A minor version may add a reason; a caller that matches every reason keeps a default arm.
 ///
@@ -28,8 +28,9 @@ use crate::text::Stack;
 ///         HostPortReason::UnbracketedIpv6 => 2,
 ///         HostPortReason::Host(_) => 3,
 ///         HostPortReason::HostTooLong => 4,
-///         HostPortReason::Port => 5,
-///         HostPortReason::PortRange => 6,
+///         HostPortReason::MissingPort => 5,
+///         HostPortReason::Port => 6,
+///         HostPortReason::PortRange => 7,
 ///         _ => 99,
 ///     }
 /// }
@@ -44,8 +45,9 @@ use crate::text::Stack;
 ///         HostPortReason::UnbracketedIpv6 => 2,
 ///         HostPortReason::Host(_) => 3,
 ///         HostPortReason::HostTooLong => 4,
-///         HostPortReason::Port => 5,
-///         HostPortReason::PortRange => 6,
+///         HostPortReason::MissingPort => 5,
+///         HostPortReason::Port => 6,
+///         HostPortReason::PortRange => 7,
 ///     }
 /// }
 /// ```
@@ -59,11 +61,16 @@ pub enum HostPortReason {
     /// A text that does not begin `[` and holds a second `:`, which is an IPv6 address written
     /// without brackets. The index is the second `:`.
     UnbracketedIpv6,
-    /// A host that [`Host`] refuses, an empty one among them, but for its length. The index is the
-    /// host's own refusal's, counted from the text's start, and the reason is the host's.
+    /// A host that [`Host`] refuses, an empty one among them, but for its length, or under
+    /// `refuse_idn` a name with an internationalized label. The index is the host's own refusal's,
+    /// counted from the text's start, and the reason is the host's:
+    /// [`HostReason::InternationalizedLabel`], at the label's start, where `refuse_idn` refuses it.
     Host(HostReason),
     /// A host name of more than 253 octets as A-labels. It has no index.
     HostTooLong,
+    /// Under `refuse_no_port`, no `:` after the host, or nothing after the `:`. The index is the
+    /// text's length.
+    MissingPort,
     /// A port holding other than an ASCII digit. The index is the first.
     Port,
     /// A port of digits above 65535. The index is its first digit.
@@ -80,6 +87,7 @@ impl HostPortReason {
             Self::UnbracketedIpv6 => "UNBRACKETED_IPV6",
             Self::Host(_) => "HOST",
             Self::HostTooLong => "HOST_TOO_LONG",
+            Self::MissingPort => "MISSING_PORT",
             Self::Port => "PORT",
             Self::PortRange => "PORT_RANGE",
         }
@@ -94,6 +102,7 @@ impl fmt::Display for HostPortReason {
             Self::UnbracketedIpv6 => f.write_str("an IPv6 address without brackets"),
             Self::Host(reason) => write!(f, "the host is refused: {reason}"),
             Self::HostTooLong => f.write_str("a host name of more than 253 octets as A-labels"),
+            Self::MissingPort => f.write_str("no port, which the refuse_no_port option refuses"),
             Self::Port => f.write_str("a port that holds a character that is no digit"),
             Self::PortRange => f.write_str("a port above 65535"),
         }
@@ -101,13 +110,8 @@ impl fmt::Display for HostPortReason {
 }
 
 code_enum! {
-    /// The option that a host and port breaks, in the order in which they are judged.
+    /// The bound that a host and port's port breaks, in the order in which they are judged.
     HostPortConstraint, name, "option" {
-        /// The host is a name that holds an A-label or a U-label, which `allow_idn` set to
-        /// `false` refuses.
-        AllowIdn = "allow_idn" => "the host is a name with an A-label or a U-label",
-        /// There is no port, which `allow_no_port` set to `false` refuses.
-        AllowNoPort = "allow_no_port" => "there is no port",
         /// The port is below `min_port`.
         MinPort = "min_port" => "the port is below min_port",
         /// The port is above `max_port`.
@@ -118,8 +122,8 @@ code_enum! {
 /// A text refused as a host and port, or a host and port that a format's options refuse: what
 /// every read and write of a [`HostPortFormat`] answers when it refuses.
 ///
-/// It holds nothing of the text, so it is safe to log: a reason and an index, which bound and the
-/// bound, or which option. Every variant is `#[non_exhaustive]`, so that a member can be added to
+/// It holds nothing of the text, so it is safe to log: a reason and an index, or which bound and
+/// the bound. Every variant is `#[non_exhaustive]`, so that a member can be added to
 /// it, and a program cannot make one:
 ///
 /// ```compile_fail,E0639
@@ -137,7 +141,6 @@ code_enum! {
 /// fn f(error: HostPortParserError) -> Option<(HostPortReason, Option<usize>)> {
 ///     match error {
 ///         HostPortParserError::Syntax { reason, index, .. } => Some((reason, index)),
-///         HostPortParserError::Constraint { .. } => None,
 ///         HostPortParserError::Bound { .. } => None,
 ///         _ => None,
 ///     }
@@ -149,7 +152,6 @@ code_enum! {
 /// fn f(error: HostPortParserError) -> Option<(HostPortReason, Option<usize>)> {
 ///     match error {
 ///         HostPortParserError::Syntax { reason, index, .. } => Some((reason, index)),
-///         HostPortParserError::Constraint { .. } => None,
 ///         HostPortParserError::Bound { .. } => None,
 ///     }
 /// }
@@ -157,22 +159,18 @@ code_enum! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum HostPortParserError {
-    /// The text is no host and port.
+    /// The text is no host and port, or one that `refuse_idn` or `refuse_no_port` refuses.
     ///
     /// A read gives it, and a write of a text (`write_str`) or of a name's parts, which judges the
-    /// text as a read does. A write of a host and port never gives it.
+    /// text as a read does. A write of a host and port gives it where `refuse_idn` or
+    /// `refuse_no_port` refuses the value, as a read of its text would, with no index.
     #[non_exhaustive]
     Syntax {
         /// What is wrong.
         reason: HostPortReason,
-        /// Where, in bytes from the start of the text given. `HOST_TOO_LONG` has none.
+        /// Where, in bytes from the start of the text given. `HOST_TOO_LONG` has none, and nor
+        /// does a refusal of a write of a value, which is no text.
         index: Option<usize>,
-    },
-    /// The host and port is one that `allow_idn` or `allow_no_port` refuses.
-    #[non_exhaustive]
-    Constraint {
-        /// Which option: [`HostPortConstraint::AllowIdn`] or [`HostPortConstraint::AllowNoPort`].
-        constraint: HostPortConstraint,
     },
     /// The port is outside a bound of the format: `min_port` or `max_port`.
     #[non_exhaustive]
@@ -191,7 +189,7 @@ impl fmt::Display for HostPortParserError {
                 write!(f, "{reason}")?;
                 at(f, *index)
             }
-            Self::Constraint { constraint } | Self::Bound { constraint, .. } => {
+            Self::Bound { constraint, .. } => {
                 write!(f, "the {} option refuses it", constraint.name())
             }
         }
@@ -218,9 +216,15 @@ pub struct HostPort {
 
 pub(crate) type Fault = (HostPortReason, Option<usize>);
 
-/// Judges the text: the delimiters first, then the host as `Host` reads it, then the port's
-/// characters, then its value. It answers what the host is, where it ends, and the port.
-fn scan(t: &[u8], forms: &mut Forms) -> Result<(Read, usize, Option<u16>), Fault> {
+/// Judges the text: the delimiters first, then the host as `Host` reads it, a name under
+/// `refuse_idn`, then under `refuse_no_port` whether there is a port, then the port's characters,
+/// then its value. It answers what the host is, where it ends, and the port.
+fn scan(
+    t: &[u8],
+    forms: &mut Forms,
+    refuse_idn: bool,
+    refuse_no_port: bool,
+) -> Result<(Read, usize, Option<u16>), Fault> {
     let n = t.len();
     let (host_to, colon) = if t.first() == Some(&b'[') {
         let Some(close) = t.iter().position(|&c| c == b']') else {
@@ -240,11 +244,11 @@ fn scan(t: &[u8], forms: &mut Forms) -> Result<(Read, usize, Option<u16>), Fault
         }
         (colon.unwrap_or(n), colon)
     };
-    let host = match host::scan(&t[..host_to], forms) {
-        Ok(read) => read,
-        Err((HostReason::NameTooLong, index)) => return Err((HostPortReason::HostTooLong, index)),
-        Err((reason, index)) => return Err((HostPortReason::Host(reason), index)),
-    };
+    let host = host::scan(&t[..host_to], forms, refuse_idn)
+        .map_err(|(reason, index)| host_reason(reason, index))?;
+    if refuse_no_port && colon.is_none_or(|colon| colon + 1 == n) {
+        return Err((HostPortReason::MissingPort, Some(n)));
+    }
     let mut port = None;
     if let Some(colon) = colon {
         if colon + 1 < n {
@@ -316,53 +320,67 @@ impl FromStr for HostPort {
 /// Why a text or a value is refused, before the error is made.
 enum Judged {
     Syntax(Fault),
-    Option(HostPortConstraint),
     Bound(HostPortConstraint, u16),
 }
 
-/// Reads and writes a host and an optional port, under options that decide what is admitted: one
-/// value for both directions.
+/// Reads and writes a host and an optional port, under options that decide what is read and
+/// admitted: one value for both directions.
 ///
-/// | Option | Admits |
+/// | Option | Refuses or admits |
 /// |---|---|
-/// | `allow_idn` | where `false`, a host that is no name holding an A-label or a U-label |
-/// | `allow_no_port` | where `false`, a text with a port that is not empty |
-/// | `min_port` | no port, or a port of at least this |
-/// | `max_port` | no port, or a port of at most this |
+/// | `refuse_idn` | where `true`, refuses a host that is a name with an A-label or a U-label |
+/// | `refuse_no_port` | where `true`, refuses a text with no port, or an empty one |
+/// | `min_port` | admits no port, or a port of at least this |
+/// | `max_port` | admits no port, or a port of at most this |
 ///
 /// It reads RFC 3986's `host [":" port]`, the host as [`HostFormat`](crate::HostFormat) reads it,
 /// so that an IPv6 address is bracketed alone. An empty port is no port, and leading zeros of a
 /// port are read as the number. Each option is unset until it is given, and a bound outside 0 to
-/// 65,535 cannot be written. The options are judged once the text is a host and port, in the order
-/// of the table, and the first that is broken is named: `allow_idn` and `allow_no_port` as
-/// [`HostPortParserError::Constraint`], the bounds as [`HostPortParserError::Bound`]. An option
-/// given at its default is held as one left out, so that two formats made of the same options,
-/// once resolved, are equal, and equal formats answer every text alike. A host is bounded by its
-/// standards, and no option limits the length of the text; the port's leading zeros are bounded by
-/// nothing, and are read in time in line with their number.
+/// 65,535 cannot be written.
+///
+/// `refuse_idn` and `refuse_no_port` narrow what the grammar reads, and break no constraint: each
+/// is a [`HostPortParserError::Syntax`] in its place in the reasons' order. Under `refuse_idn` the
+/// host is read as a host name's format with the option reads it, and its
+/// [`HostReason::InternationalizedLabel`] is [`HostPortReason::Host`] at the label's start. Under
+/// `refuse_no_port` a text with no `:` after the host, or nothing after it, is
+/// [`HostPortReason::MissingPort`] at the text's length, once the host is read and before the
+/// port's characters. The bounds are judged once the text is a host and port, `min_port` first,
+/// and the first that is broken is named, as [`HostPortParserError::Bound`]. An option given at its
+/// default is held as one left out, so that two formats made of the same options, once resolved,
+/// are equal, and equal formats answer every text alike. A host is bounded by its standards, and no
+/// option limits the length of the text; the port's leading zeros are bounded by nothing, and are
+/// read in time in line with their number.
 ///
 /// A write spells a host and port as `Display` does: the host's text, an IPv6 address in brackets,
-/// then `:` and the port in its fewest digits where there is one. It is held to the options as a
-/// read is. Every host and port of the options has a text: an `Ipv6Addr` holds no scope, and a
-/// `u16` no port past 65,535.
+/// then `:` and the port in its fewest digits where there is one. It is refused as a read of that
+/// text is, in the same order, a refusal of `refuse_idn` or `refuse_no_port` with no index. Every
+/// host and port of the options has a text: an `Ipv6Addr` holds no scope, and a `u16` no port past
+/// 65,535.
 ///
 /// ```
-/// use ltr8_internet::HostPortFormat;
+/// use ltr8_internet::{HostPortFormat, HostPortParserError, HostPortReason};
 ///
 /// static REGISTERED: HostPortFormat =
-///     match HostPortFormat::builder().allow_no_port(false).min_port(1024).build() {
+///     match HostPortFormat::builder().refuse_no_port(true).min_port(1024).build() {
 ///         Ok(format) => format,
 ///         Err(_) => panic!("options that admit something"),
 ///     };
 ///
 /// assert!(REGISTERED.is_valid("example.com:8080"));
 /// assert!(!REGISTERED.is_valid("example.com:80"));
-/// assert!(!REGISTERED.is_valid("example.com"));
+/// assert!(matches!(
+///     REGISTERED.read("example.com"),
+///     Err(HostPortParserError::Syntax {
+///         reason: HostPortReason::MissingPort,
+///         index: Some(11),
+///         ..
+///     }),
+/// ));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct HostPortFormat {
-    allow_idn: bool,
-    allow_no_port: bool,
+    refuse_idn: bool,
+    refuse_no_port: bool,
     min_port: Option<u16>,
     max_port: Option<u16>,
 }
@@ -372,8 +390,8 @@ pub struct HostPortFormat {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[must_use]
 pub struct HostPortFormatBuilder {
-    allow_idn: Option<bool>,
-    allow_no_port: Option<bool>,
+    refuse_idn: bool,
+    refuse_no_port: bool,
     min_port: Option<u16>,
     max_port: Option<u16>,
 }
@@ -381,8 +399,8 @@ pub struct HostPortFormatBuilder {
 impl HostPortFormat {
     /// The format with no option set: any host and port.
     pub const STANDARD: Self = Self {
-        allow_idn: true,
-        allow_no_port: true,
+        refuse_idn: false,
+        refuse_no_port: false,
         min_port: None,
         max_port: None,
     };
@@ -390,24 +408,24 @@ impl HostPortFormat {
     /// Begins a format whose options are set one at a time.
     pub const fn builder() -> HostPortFormatBuilder {
         HostPortFormatBuilder {
-            allow_idn: None,
-            allow_no_port: None,
+            refuse_idn: false,
+            refuse_no_port: false,
             min_port: None,
             max_port: None,
         }
     }
 
-    /// Whether the host may be a name with an A-label or a U-label: `true` where `allow_idn` is not
-    /// set.
+    /// Whether a host that is a name with an A-label or a U-label is refused: `false` where
+    /// `refuse_idn` is not set.
     #[must_use]
-    pub const fn allow_idn(&self) -> bool {
-        self.allow_idn
+    pub const fn refuse_idn(&self) -> bool {
+        self.refuse_idn
     }
 
-    /// Whether a text may hold no port: `true` where `allow_no_port` is not set.
+    /// Whether a text with no port is refused: `false` where `refuse_no_port` is not set.
     #[must_use]
-    pub const fn allow_no_port(&self) -> bool {
-        self.allow_no_port
+    pub const fn refuse_no_port(&self) -> bool {
+        self.refuse_no_port
     }
 
     /// The least port the format admits, in force: 0 where `min_port` is not set.
@@ -428,16 +446,27 @@ impl HostPortFormat {
         }
     }
 
-    /// The first option that a host of this kind and the port break, in the order of the table.
+    /// The refusal of a write of a host of this kind and the port, as a read of the text written
+    /// gives it: `refuse_idn`, then `refuse_no_port`, each a reason with no index, since a value is
+    /// no text, then the bounds.
     fn held(&self, internationalized: bool, port: Option<u16>) -> Result<(), Judged> {
-        if internationalized && !self.allow_idn {
-            return Err(Judged::Option(HostPortConstraint::AllowIdn));
+        if internationalized && self.refuse_idn {
+            return Err(Judged::Syntax((
+                HostPortReason::Host(HostReason::InternationalizedLabel),
+                None,
+            )));
         }
+        self.held_port(port)
+    }
+
+    /// The refusal of a port of a host read or written: under `refuse_no_port` its absence, with no
+    /// index, then the bounds. A text's read finds the absence first, at its index.
+    fn held_port(&self, port: Option<u16>) -> Result<(), Judged> {
         let Some(port) = port else {
-            return if self.allow_no_port {
-                Ok(())
+            return if self.refuse_no_port {
+                Err(Judged::Syntax((HostPortReason::MissingPort, None)))
             } else {
-                Err(Judged::Option(HostPortConstraint::AllowNoPort))
+                Ok(())
             };
         };
         if let Some(least) = self.min_port.filter(|&least| port < least) {
@@ -450,15 +479,15 @@ impl HostPortFormat {
     }
 
     fn judge(&self, t: &[u8], forms: &mut Forms) -> Result<(Read, usize, Option<u16>), Judged> {
-        let (host, host_to, port) = scan(t, forms).map_err(Judged::Syntax)?;
-        self.held(matches!(host, Read::Name) && forms.internationalized, port)?;
+        let (host, host_to, port) =
+            scan(t, forms, self.refuse_idn, self.refuse_no_port).map_err(Judged::Syntax)?;
+        self.held_port(port)?;
         Ok((host, host_to, port))
     }
 
     fn error(judged: Judged) -> HostPortParserError {
         match judged {
             Judged::Syntax((reason, index)) => HostPortParserError::Syntax { reason, index },
-            Judged::Option(constraint) => HostPortParserError::Constraint { constraint },
             Judged::Bound(constraint, bound) => HostPortParserError::Bound { constraint, bound },
         }
     }
@@ -470,8 +499,8 @@ impl HostPortFormat {
     ///
     /// # Errors
     ///
-    /// The text is no host and port, with the [`HostPortReason`] and its index, or it is one that
-    /// the options refuse.
+    /// The text is no host and port, with the [`HostPortReason`] and its index, a text that
+    /// `refuse_idn` or `refuse_no_port` refuses among them, or it is one that a bound refuses.
     pub fn read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<HostPort, HostPortParserError> {
         let mut forms = Forms::new();
         let (host, _, port) = self.judge(text.as_ref(), &mut forms).map_err(Self::error)?;
@@ -560,7 +589,10 @@ impl HostPortFormat {
     ///
     /// # Errors
     ///
-    /// The options refuse it, as a read of it refuses it. Nothing is appended.
+    /// The options refuse it, as a read of its text refuses it: under `refuse_idn` a host that is a
+    /// name with an internationalized label, [`HostPortReason::Host`] of
+    /// [`HostReason::InternationalizedLabel`], then under `refuse_no_port` no port,
+    /// [`HostPortReason::MissingPort`], each with no index; then a bound. Nothing is appended.
     pub fn write<S: Sink>(
         &self,
         sink: &mut S,
@@ -585,21 +617,21 @@ impl HostPortFormat {
     ///
     /// # Errors
     ///
-    /// A name's text is no host name, with the host's reason and its index into the text; then
-    /// those of [`write`](Self::write). Nothing is appended.
+    /// A name's text is no host name, or one that `refuse_idn` refuses, with the host's reason and
+    /// its index into the text; then those of [`write`](Self::write) of the port. Nothing is
+    /// appended.
     pub fn write_parts<S: Sink>(
         &self,
         sink: &mut S,
         host: HostParts<'_>,
         port: Option<u16>,
     ) -> Result<(), HostPortParserError> {
-        let internationalized = match host {
-            HostParts::Name { text, .. } => judge_name(text).map_err(|(reason, index)| {
+        if let HostParts::Name { text, .. } = host {
+            judge_name(text, self.refuse_idn).map_err(|(reason, index)| {
                 Self::error(Judged::Syntax(host_reason(reason, index)))
-            })?,
-            _ => false,
-        };
-        self.held(internationalized, port).map_err(Self::error)?;
+            })?;
+        }
+        self.held_port(port).map_err(Self::error)?;
         match host {
             HostParts::Name { text, .. } => sink.append(text),
             HostParts::Ipv4(bits) => append_address(sink, core::net::Ipv4Addr::from(bits)),
@@ -638,14 +670,12 @@ impl HostPortFormat {
     /// Whether [`write_parts`](Self::write_parts) writes the host and port of these parts.
     #[must_use]
     pub fn is_writable_parts(&self, host: HostParts<'_>, port: Option<u16>) -> bool {
-        let internationalized = match host {
-            HostParts::Name { text, .. } => match judge_name(text) {
-                Ok(internationalized) => internationalized,
-                Err(_) => return false,
-            },
-            _ => false,
-        };
-        self.held(internationalized, port).is_ok()
+        if let HostParts::Name { text, .. } = host {
+            if judge_name(text, self.refuse_idn).is_err() {
+                return false;
+            }
+        }
+        self.held_port(port).is_ok()
     }
 
     /// Whether [`write_str`](Self::write_str) writes the text, which is where
@@ -681,17 +711,18 @@ impl Default for HostPortFormat {
 }
 
 impl HostPortFormatBuilder {
-    /// Where `false`, admits only a host that is an address, or a name with no A-label and no
-    /// U-label. Where `true`, or not set, admits any host.
-    pub const fn allow_idn(mut self, allow: bool) -> Self {
-        self.allow_idn = Some(allow);
+    /// Where `true`, refuses a host that is a name with an A-label or a U-label, reading only an
+    /// address or a name of ASCII labels that are no A-labels. Where `false`, or not set, reads any
+    /// host.
+    pub const fn refuse_idn(mut self, refuse: bool) -> Self {
+        self.refuse_idn = refuse;
         self
     }
 
-    /// Where `false`, admits only a text that holds a port. Where `true`, or not set, a text with
-    /// no port is admitted too. A `:` with no digit after it holds no port.
-    pub const fn allow_no_port(mut self, allow: bool) -> Self {
-        self.allow_no_port = Some(allow);
+    /// Where `true`, refuses a text that holds no port. A `:` with no digit after it holds no port.
+    /// Where `false`, or not set, a text with no port is read too.
+    pub const fn refuse_no_port(mut self, refuse: bool) -> Self {
+        self.refuse_no_port = refuse;
         self
     }
 
@@ -719,8 +750,8 @@ impl HostPortFormatBuilder {
             }
         }
         Ok(HostPortFormat {
-            allow_idn: !matches!(self.allow_idn, Some(false)),
-            allow_no_port: !matches!(self.allow_no_port, Some(false)),
+            refuse_idn: self.refuse_idn,
+            refuse_no_port: self.refuse_no_port,
             min_port: match self.min_port {
                 Some(0) => None,
                 other => other,

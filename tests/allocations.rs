@@ -569,9 +569,9 @@ fn named(random: &mut Random) -> Vec<u8> {
 /// `a_run_of_combining_marks_is_the_one_allocation_of_a_check` says.
 #[test]
 fn a_check_of_a_name_or_a_reference_answers_as_the_read_and_allocates_nothing() {
-    let ascii = HostNameFormat::builder().allow_idn(false).build().unwrap();
+    let ascii = HostNameFormat::builder().refuse_idn(true).build().unwrap();
     let ports = HostPortFormat::builder()
-        .allow_no_port(false)
+        .refuse_no_port(true)
         .min_port(10)
         .max_port(100)
         .build()
@@ -585,8 +585,8 @@ fn a_check_of_a_name_or_a_reference_answers_as_the_read_and_allocates_nothing() 
     let uri = IriFormat::new(IriGrammar::Uri);
     let http = IriFormat::builder()
         .schemes(&["http"])
-        .allow_relative(false)
-        .allow_fragment(false)
+        .refuse_relative(true)
+        .refuse_fragment(true)
         .max_length(20)
         .build()
         .unwrap();
@@ -705,7 +705,7 @@ fn a_run_of_combining_marks_is_the_one_allocation_of_a_check() {
         .allow_internationalized(true)
         .build()
         .unwrap();
-    let ascii = HostNameFormat::builder().allow_idn(false).build().unwrap();
+    let ascii = HostNameFormat::builder().refuse_idn(true).build().unwrap();
     let calls = |name: &str, idn: bool| -> Vec<(&'static str, usize)> {
         let with_port = format!("{name}:80");
         let mailbox = format!("a@{name}");

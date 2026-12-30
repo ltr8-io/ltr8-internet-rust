@@ -15,8 +15,8 @@ use std::str::FromStr;
 use ltr8_internet::{
     AddressConstraint, AddressParserError, AddressReason, BuildError, EuiError, EuiFormat,
     EuiReason, EuiWidth, ExpansionError, ExpansionReason, Host, HostError, HostFormat, HostKind,
-    HostName, HostNameConstraint, HostNameFormat, HostNameParserError, HostNameReason, HostParts,
-    HostPort, HostPortConstraint, HostPortFormat, HostPortParserError, HostPortReason, HostReason,
+    HostName, HostNameFormat, HostNameParserError, HostNameReason, HostParts, HostPort,
+    HostPortConstraint, HostPortFormat, HostPortParserError, HostPortReason, HostReason,
     Ipv4AddressFormat, Ipv4Network, Ipv4NetworkFormat, Ipv6AddressFormat, Ipv6Network,
     Ipv6NetworkFormat, Iri, IriConstraint, IriFormat, IriGrammar, IriParserError, IriParts,
     IriReason, Mailbox, MailboxConstraint, MailboxFormat, MailboxParserError, MailboxReason,
@@ -146,8 +146,8 @@ pub fn adapter() -> Adapter {
             (
                 "What a refusal holds",
                 Section::Asked(&[
-                    ("uri-reference: held by an altered read", 8886),
-                    ("iri-reference: held by an altered read", 10302),
+                    ("uri-reference: held by an altered read", 9846),
+                    ("iri-reference: held by an altered read", 11142),
                 ]),
             ),
             (
@@ -162,8 +162,7 @@ pub fn adapter() -> Adapter {
                 Section::Asked(&[
                     ("ipv4: write(String) again", 53),
                     ("cidr4-network: write(String) again", 46),
-                    ("host-name: write(String) again", 4),
-                    ("host-port: write(String) again", 51),
+                    ("host-port: write(String) again", 34),
                     ("punycode: encode_punycode(String)", 141),
                     ("uri-template-expansion: expand(String)", 661),
                 ]),
@@ -248,10 +247,7 @@ pub fn adapter() -> Adapter {
             ("idna_unicode_version", IDNA_CHARACTER),
         ],
         debug_by_hand: vec![],
-        debug_in_macro: vec![
-            ("AddressParserError", "refusal_error"),
-            ("HostNameParserError", "refusal_error"),
-        ],
+        debug_in_macro: vec![("AddressParserError", "refusal_error")],
         value_members: value_members(),
         port_tests: vec![],
     }
@@ -332,6 +328,7 @@ fn host_reason(x: HostReason) -> &'static str {
         HostReason::PercentEncoded => "PERCENT_ENCODED",
         HostReason::TrailingDot => "TRAILING_DOT",
         HostReason::EmptyLabel => "EMPTY_LABEL",
+        HostReason::InternationalizedLabel => "INTERNATIONALIZED_LABEL",
         HostReason::NotAnALabel => "NOT_AN_A_LABEL",
         HostReason::LabelCharacter => "LABEL_CHARACTER",
         HostReason::LabelHyphen => "LABEL_HYPHEN",
@@ -353,6 +350,7 @@ fn host_name_reason(x: HostNameReason) -> &'static str {
         HostNameReason::PercentEncoded => "PERCENT_ENCODED",
         HostNameReason::TrailingDot => "TRAILING_DOT",
         HostNameReason::EmptyLabel => "EMPTY_LABEL",
+        HostNameReason::InternationalizedLabel => "INTERNATIONALIZED_LABEL",
         HostNameReason::NotAnALabel => "NOT_AN_A_LABEL",
         HostNameReason::LabelCharacter => "LABEL_CHARACTER",
         HostNameReason::LabelHyphen => "LABEL_HYPHEN",
@@ -368,17 +366,8 @@ fn host_name_reason(x: HostNameReason) -> &'static str {
     }
 }
 
-fn host_name_constraint(x: HostNameConstraint) -> &'static str {
-    match x {
-        HostNameConstraint::AllowIdn => "allow_idn",
-        _ => "a name this adapter does not know",
-    }
-}
-
 fn host_port_constraint(x: HostPortConstraint) -> &'static str {
     match x {
-        HostPortConstraint::AllowIdn => "allow_idn",
-        HostPortConstraint::AllowNoPort => "allow_no_port",
         HostPortConstraint::MinPort => "min_port",
         HostPortConstraint::MaxPort => "max_port",
         _ => "a name this adapter does not know",
@@ -398,6 +387,8 @@ fn iri_reason(x: IriReason) -> &'static str {
         IriReason::IpFuture => "IP_FUTURE",
         IriReason::Port => "PORT",
         IriReason::ColonInFirstSegment => "COLON_IN_FIRST_SEGMENT",
+        IriReason::MissingScheme => "MISSING_SCHEME",
+        IriReason::Fragment => "FRAGMENT",
         _ => "a name this adapter does not know",
     }
 }
@@ -406,9 +397,7 @@ fn iri_constraint(x: IriConstraint) -> &'static str {
     match x {
         IriConstraint::MinLength => "min_length",
         IriConstraint::MaxLength => "max_length",
-        IriConstraint::AllowRelative => "allow_relative",
         IriConstraint::Schemes => "schemes",
-        IriConstraint::AllowFragment => "allow_fragment",
         _ => "a name this adapter does not know",
     }
 }
@@ -510,6 +499,7 @@ fn host_port_reason(x: HostPortReason) -> &'static str {
         HostPortReason::UnbracketedIpv6 => "UNBRACKETED_IPV6",
         HostPortReason::Host(_) => "HOST",
         HostPortReason::HostTooLong => "HOST_TOO_LONG",
+        HostPortReason::MissingPort => "MISSING_PORT",
         HostPortReason::Port => "PORT",
         HostPortReason::PortRange => "PORT_RANGE",
         _ => "a name this adapter does not know",
@@ -580,9 +570,6 @@ impl PortError for HostNameParserError {
             HostNameParserError::Syntax { reason, index, .. } => {
                 syntax(host_name_reason(reason), index)
             }
-            HostNameParserError::Constraint { constraint, .. } => {
-                Said::new(Kind::Constraint, host_name_constraint(constraint))
-            }
             _ => Said::new(Kind::Syntax, "a refusal this adapter does not know"),
         }
     }
@@ -602,9 +589,6 @@ impl PortError for HostPortParserError {
         match *self {
             HostPortParserError::Syntax { reason, index, .. } => {
                 syntax(host_port_reason(reason), index)
-            }
-            HostPortParserError::Constraint { constraint, .. } => {
-                Said::new(Kind::Constraint, host_port_constraint(constraint))
             }
             HostPortParserError::Bound {
                 constraint, bound, ..
@@ -1374,11 +1358,12 @@ eui_format!(eui64, "eui64", EuiWidth::Eui64, None);
 
 // The names.
 
-const NAME_REASONS: [(&str, bool); 15] = [
+const NAME_REASONS: [(&str, bool); 16] = [
     ("EMPTY", true),
     ("PERCENT_ENCODED", true),
     ("TRAILING_DOT", true),
     ("EMPTY_LABEL", true),
+    ("INTERNATIONALIZED_LABEL", true),
     ("NOT_AN_A_LABEL", true),
     ("LABEL_CHARACTER", true),
     ("LABEL_HYPHEN", true),
@@ -1418,24 +1403,20 @@ fn name_of(v: &Json) -> Result<HostName, &'static str> {
 
 fn host_name() -> Box<dyn Asks> {
     fn make(options: Option<&Options>) -> Made<HostNameFormat> {
-        known(options, &["allow_idn"]);
+        known(options, &["refuse_idn"]);
         let mut b = HostNameFormat::builder();
-        if let Some(allow) = boolean(options, "allow_idn") {
-            b = b.allow_idn(allow);
+        if let Some(refuse) = boolean(options, "refuse_idn") {
+            b = b.refuse_idn(refuse);
         }
         made(b.build())
     }
-    let l = listing(
-        &[("allow_idn", boolean_shape)],
-        &NAME_REASONS,
-        &["allow_idn"],
-    );
+    let l = listing(&[("refuse_idn", boolean_shape)], &NAME_REASONS, &[]);
     let mut f = Format::new("host-name", l, make, name_of, name_json);
     f.options_refusal = "BuildError";
     f.standard = Some(("STANDARD", HostNameFormat::STANDARD));
     f.rebuilt = Some(|f| {
         HostNameFormat::builder()
-            .allow_idn(f.allow_idn())
+            .refuse_idn(f.refuse_idn())
             .build()
             .expect("the options of a format make it again")
     });
@@ -1449,18 +1430,14 @@ fn host_name() -> Box<dyn Asks> {
     f.writes.push(asks!(shown => |v| v.to_string()));
     let text: WriteText<HostNameFormat> = asks!(text | f, t, s | f.write_str(s, t));
     f.write_text = Some(asks!(check text, text => |f, t| f.is_writable_str(t)));
-    f.refusals = refusals(
-        "HostNameParserError",
-        &[(Kind::Syntax, "Syntax"), (Kind::Constraint, "Constraint")],
-    );
-    f.unasked = made_members(&["builder", "allow_idn"]);
+    f.refusals = refusals("HostNameParserError", &[(Kind::Syntax, "Syntax")]);
+    f.unasked = made_members(&["builder", "refuse_idn"]);
     f.reaches = vec![
         "HostNameFormatBuilder",
         "HostName",
         "BuildError",
         "Sink",
         "HostNameReason",
-        "HostNameConstraint",
     ];
     Box::new(f)
 }
@@ -1619,12 +1596,13 @@ fn host() -> Box<dyn Asks> {
 
 // A host and port.
 
-const HOST_PORT_REASONS: [(&str, bool); 7] = [
+const HOST_PORT_REASONS: [(&str, bool); 8] = [
     ("UNCLOSED_IP_LITERAL", true),
     ("AFTER_IP_LITERAL", true),
     ("UNBRACKETED_IPV6", true),
     ("HOST", true),
     ("HOST_TOO_LONG", false),
+    ("MISSING_PORT", true),
     ("PORT", true),
     ("PORT_RANGE", true),
 ];
@@ -1655,14 +1633,14 @@ fn host_port() -> Box<dyn Asks> {
     fn make(options: Option<&Options>) -> Made<HostPortFormat> {
         known(
             options,
-            &["allow_idn", "allow_no_port", "min_port", "max_port"],
+            &["refuse_idn", "refuse_no_port", "min_port", "max_port"],
         );
         let mut b = HostPortFormat::builder();
-        if let Some(allow) = boolean(options, "allow_idn") {
-            b = b.allow_idn(allow);
+        if let Some(refuse) = boolean(options, "refuse_idn") {
+            b = b.refuse_idn(refuse);
         }
-        if let Some(allow) = boolean(options, "allow_no_port") {
-            b = b.allow_no_port(allow);
+        if let Some(refuse) = boolean(options, "refuse_no_port") {
+            b = b.refuse_no_port(refuse);
         }
         match integer::<u16>(options, "min_port") {
             Ok(Some(n)) => b = b.min_port(n),
@@ -1678,21 +1656,21 @@ fn host_port() -> Box<dyn Asks> {
     }
     let l = listing(
         &[
-            ("allow_idn", boolean_shape as Shape),
-            ("allow_no_port", boolean_shape),
+            ("refuse_idn", boolean_shape as Shape),
+            ("refuse_no_port", boolean_shape),
             ("min_port", integer_shape),
             ("max_port", integer_shape),
         ],
         &HOST_PORT_REASONS,
-        &["allow_idn", "allow_no_port", "min_port", "max_port"],
+        &["min_port", "max_port"],
     );
     let mut f = Format::new("host-port", l, make, host_port_of, host_port_json);
     f.options_refusal = "BuildError";
     f.standard = Some(("STANDARD", HostPortFormat::STANDARD));
     f.rebuilt = Some(|f| {
         HostPortFormat::builder()
-            .allow_idn(f.allow_idn())
-            .allow_no_port(f.allow_no_port())
+            .refuse_idn(f.refuse_idn())
+            .refuse_no_port(f.refuse_no_port())
             .min_port(f.min_port())
             .max_port(f.max_port())
             .build()
@@ -1728,16 +1706,12 @@ fn host_port() -> Box<dyn Asks> {
     f.write_text = Some(asks!(check text, text => |f, t| f.is_writable_str(t)));
     f.refusals = refusals(
         "HostPortParserError",
-        &[
-            (Kind::Syntax, "Syntax"),
-            (Kind::Constraint, "Constraint"),
-            (Kind::Constraint, "Bound"),
-        ],
+        &[(Kind::Syntax, "Syntax"), (Kind::Constraint, "Bound")],
     );
     f.unasked = made_members(&[
         "builder",
-        "allow_idn",
-        "allow_no_port",
+        "refuse_idn",
+        "refuse_no_port",
         "min_port",
         "max_port",
     ]);
@@ -1877,7 +1851,7 @@ fn mailbox() -> Box<dyn Asks> {
 
 // The references.
 
-const REFERENCE_REASONS: [(&str, bool); 11] = [
+const REFERENCE_REASONS: [(&str, bool); 13] = [
     ("NON_ASCII", true),
     ("CHARACTER", true),
     ("PERCENT_ENCODING", true),
@@ -1889,6 +1863,8 @@ const REFERENCE_REASONS: [(&str, bool); 11] = [
     ("IP_FUTURE", true),
     ("PORT", true),
     ("COLON_IN_FIRST_SEGMENT", true),
+    ("MISSING_SCHEME", true),
+    ("FRAGMENT", true),
 ];
 
 fn host_kind(kind: HostKind) -> &'static str {
@@ -1943,9 +1919,9 @@ fn iri_parts_json(given: &str, parts: IriParts) -> Json {
 }
 
 /// Where a reference's scheme ends, at its `:`, which a refusal of an option carries: of a case
-/// refused for `allow_relative`, `schemes` or `allow_fragment`, and of none other.
+/// refused for `schemes`, and of none other.
 fn scheme_end_of(case: &Case) -> BTreeMap<String, Json> {
-    let options = ["allow_relative", "schemes", "allow_fragment"];
+    let options = ["schemes"];
     let mut out = BTreeMap::new();
     if !case
         .refused_str("constraint")
@@ -1983,9 +1959,9 @@ fn reference(name: &'static str, grammar: IriGrammar) -> Box<dyn Asks> {
             &[
                 "min_length",
                 "max_length",
-                "allow_relative",
+                "refuse_relative",
                 "schemes",
-                "allow_fragment",
+                "refuse_fragment",
             ],
         );
         let mut b = IriFormat::builder().grammar(grammar);
@@ -1999,15 +1975,15 @@ fn reference(name: &'static str, grammar: IriGrammar) -> Box<dyn Asks> {
             Ok(None) => {}
             Err(cause) => return Made::Unstated(cause),
         }
-        if let Some(allow) = boolean(options, "allow_relative") {
-            b = b.allow_relative(allow);
+        if let Some(refuse) = boolean(options, "refuse_relative") {
+            b = b.refuse_relative(refuse);
         }
         if let Some(schemes) = texts(options, "schemes") {
             let schemes: Vec<&str> = schemes.iter().map(String::as_str).collect();
             b = b.schemes(&schemes);
         }
-        if let Some(allow) = boolean(options, "allow_fragment") {
-            b = b.allow_fragment(allow);
+        if let Some(refuse) = boolean(options, "refuse_fragment") {
+            b = b.refuse_fragment(refuse);
         }
         made(b.build())
     }
@@ -2015,18 +1991,12 @@ fn reference(name: &'static str, grammar: IriGrammar) -> Box<dyn Asks> {
         &[
             ("min_length", integer_shape as Shape),
             ("max_length", integer_shape),
-            ("allow_relative", boolean_shape),
+            ("refuse_relative", boolean_shape),
             ("schemes", text_shape),
-            ("allow_fragment", boolean_shape),
+            ("refuse_fragment", boolean_shape),
         ],
         &REFERENCE_REASONS,
-        &[
-            "min_length",
-            "max_length",
-            "allow_relative",
-            "schemes",
-            "allow_fragment",
-        ],
+        &["min_length", "max_length", "schemes"],
     );
     l.writes = false;
     l.writes_value = false;
@@ -2055,8 +2025,8 @@ fn reference(name: &'static str, grammar: IriGrammar) -> Box<dyn Asks> {
             .grammar(f.grammar())
             .min_length(f.min_length())
             .max_length(f.max_length())
-            .allow_relative(f.allow_relative())
-            .allow_fragment(f.allow_fragment());
+            .refuse_relative(f.refuse_relative())
+            .refuse_fragment(f.refuse_fragment());
         if let Some(schemes) = f.schemes() {
             let schemes: Vec<&str> = schemes.iter().map(|s| &**s).collect();
             b = b.schemes(&schemes);
@@ -2085,9 +2055,9 @@ fn reference(name: &'static str, grammar: IriGrammar) -> Box<dyn Asks> {
         "grammar",
         "min_length",
         "max_length",
-        "allow_relative",
+        "refuse_relative",
         "schemes",
-        "allow_fragment",
+        "refuse_fragment",
     ]);
     f.reaches = vec![
         "IriFormatBuilder",
@@ -2141,8 +2111,6 @@ fn widest_reference(grammar: IriGrammar, v: &Json) -> Result<Iri, &'static str> 
     IriFormat::builder()
         .grammar(grammar)
         .max_length(65_536)
-        .allow_relative(true)
-        .allow_fragment(true)
         .build()
         .expect("a format of the greatest length")
         .read(text_of(v)?)

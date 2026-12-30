@@ -26,6 +26,13 @@ Removed:
 - `HostNameParser`, `HostPortParser`, `MailboxParser`, `IriParser` and `UriTemplateParser`, their
   builders, their `ANY`, `parse`, `is_valid` and `violation`, and `IriParser::URI`,
   `IriParser::IRI`, `uri_builder` and `iri_builder`.
+- The options `allow_idn`, `allow_no_port`, `allow_relative` and `allow_fragment`, each true where
+  unset, with no alias and nothing deprecated (Refs ltr8-io/ltr8-internet#80), and the constraints
+  that were theirs: `HostNameConstraint`, whose one member was `AllowIdn`, and with it
+  `HostNameParserError::Constraint`, so that a host name's error has `Syntax` alone;
+  `HostPortConstraint::AllowIdn` and `HostPortConstraint::AllowNoPort`, and
+  `HostPortParserError::Constraint`, the port's bounds being `Bound`; and
+  `IriConstraint::AllowRelative` and `IriConstraint::AllowFragment`.
 
 Added:
 
@@ -47,16 +54,22 @@ Added:
   `is_writable_parts` and `is_writable_str`. A write refuses what the
   format's read refuses, with the same error, and a refused write appends nothing. `Sink` is the
   sealed trait of the two sinks.
-- `HostNameFormat`, of `allow_idn`; `HostFormat`, of no option, which has `STANDARD` and no
-  builder; `HostPortFormat`, of `allow_idn`, `allow_no_port`, `min_port` and `max_port`;
+- `HostNameFormat`, of `refuse_idn`; `HostFormat`, of no option, which has `STANDARD` and no
+  builder; `HostPortFormat`, of `refuse_idn`, `refuse_no_port`, `min_port` and `max_port`;
   `MailboxFormat`, of `allow_dot_atom_domain`, `allow_internationalized`, `min_length` and
   `max_length`; `IriFormat`, of `grammar`, an `IriGrammar` of `Iri` (the default) or `Uri`,
-  `min_length`, `max_length`, `allow_relative`, `schemes` and `allow_fragment`, with
+  `min_length`, `max_length`, `refuse_relative`, `schemes` and `refuse_fragment`, with
   `IriFormat::new(grammar)`; and `UriTemplateFormat`, of `min_length`, `max_length` and
   `max_level`. Each has `STANDARD`, its `Default`, the reads, the writes and the accessors above;
   every one but `IriFormat`, which holds a list, is `Copy` and made in a `const`. The accessors
-  answer the options in force: `min_port()` 0 and `max_port()` 65535 where unset, and a length its
-  default, a mailbox's `max_length()` 1,024 in every mode.
+  answer the options in force: `min_port()` 0 and `max_port()` 65535 where unset, a length its
+  default, a mailbox's `max_length()` 1,024 in every mode, and `refuse_idn()`, `refuse_no_port()`,
+  `refuse_relative()` and `refuse_fragment()` false.
+- The reasons of the four `refuse_` options (Refs ltr8-io/ltr8-internet#80):
+  `HostNameReason::InternationalizedLabel`, with `HostReason::InternationalizedLabel`, which a
+  `HostPortReason::Host` carries and `HostFormat` never gives; `HostPortReason::MissingPort`; and
+  `IriReason::MissingScheme` and `IriReason::Fragment`. Each message names its option and holds
+  nothing of the text.
 - What a value function is handed: of a host name, its text and whether it holds an A-label or a
   U-label; of a host, `HostParts`, a name's text and that, or an IPv4 or IPv6 address's bits; of a
   host and port, those and the port; of a mailbox, its text and the place of its `@`; of a
@@ -91,8 +104,35 @@ Changed:
 - A length refusal of a mailbox, a reference and a template is `Length { constraint, count,
   bound }`, with `bound` the figure in force and `count` the text's code points, and was
   `Constraint { constraint, bound: Some(bound) }`. The `Constraint` variant of `MailboxParserError`
-  and of `UriTemplateParserError` is gone. `IriParserError::Constraint`, of `allow_relative`,
-  `schemes` and `allow_fragment`, carries `scheme_end`, where the scheme ends, in place of `bound`.
+  and of `UriTemplateParserError` is gone. `IriParserError::Constraint`, of `schemes` alone,
+  carries `scheme_end`, where the scheme ends, in place of `bound`.
+- **A break: the four options that narrow a read are `refuse_` options, false where unset, and
+  refuse as syntax** (Refs ltr8-io/ltr8-internet#80). `refuse_idn` of a host name and of a host
+  and port, `refuse_no_port` of a host and port, and `refuse_relative` and `refuse_fragment` of a
+  reference take the place of `allow_idn`, `allow_no_port`, `allow_relative` and
+  `allow_fragment`, with the sense inverted. Each builder method takes a `bool`, and the field is a
+  plain `bool`, so a builder given `false` is one left unset. A text one refuses is a `Syntax`
+  refusal with a reason and an index, in its place in the format's order, and was a `Constraint`
+  of the option, with no index:
+
+  | Option | Refused | Reason | Index |
+  |---|---|---|---|
+  | `refuse_idn` | a name with a label that begins `xn--` in any case, or holds a character beyond ASCII, an octet of no character among them | `INTERNATIONALIZED_LABEL`; of a host and port, `HOST` carrying it | the label's start |
+  | `refuse_no_port` | no `:` after the host, or nothing after the `:` | `MISSING_PORT` | the text's length |
+  | `refuse_relative` | a reference with no scheme | `MISSING_SCHEME` | 0 |
+  | `refuse_fragment` | a reference with a `#` | `FRAGMENT` | the first `#` |
+
+  So a text may be refused for another reason than it was: under `refuse_idn` a label beyond ASCII
+  is refused before IDNA's rules judge it, and the labels after it are not read, so `BÜCHER.example`
+  is `INTERNATIONALIZED_LABEL` at 0 and `bücher..a` is not `EMPTY_LABEL`; under `refuse_relative`
+  `ht tp://x` is `MISSING_SCHEME` at 0, and not `COLON_IN_FIRST_SEGMENT`; a refusal of the four
+  comes before `schemes`, `min_port` and `max_port`. A write of a value is refused for the same
+  reason, after the length and before the constraints, with no index, since a value is no text: a
+  host name is written as its U-labels, so one with an internationalized label is refused under
+  `refuse_idn` whatever spelling it was read from. A caller moves `allow_x(false)` to
+  `refuse_x(true)`, drops `allow_x(true)`, asks `refuse_x()` in place of `!allow_x()`, and matches
+  `Syntax { reason, .. }` of the reason above in place of `Constraint { constraint: AllowX }`. A
+  format built without the four answers every text and every value as before.
 - `min_length` and `max_length` of a mailbox, a reference and a template take a `u64`, and took a
   `usize`.
 - The reference format of no option reads an IRI. In 1.0.0 `IriParser::uri_builder()` read a URI
@@ -102,8 +142,8 @@ Changed:
   Every text is read as before, and refused for the same reason at the same index.
 - `Ipv4Network::parse`, `Ipv6Network::parse`, `is_valid` and `FromStr` stay, and admit host bits
   as they did.
-- The hub's suite is pinned at a1d0e1defc3df433776e1d97202ff85a6615c07b, whose cases are those of
-  the commit before.
+- The hub's suite is pinned at fca64b706fdaf8c5b3fdce305d3dceefcd1a6006, which states the four
+  `refuse_` options (ltr8-io/ltr8-internet#94).
 
 ## 1.0.0 - 2026-12-17
 

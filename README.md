@@ -112,17 +112,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `Ipv4NetworkFormat`, `Ipv6NetworkFormat` and builders | Read and write a network with no host bit set, or its bits and length; options `min_prefix`, `max_prefix`, `within`, `excluding` |
 | `EuiFormat`, `EuiFormatBuilder`, `EuiWidth` | Read and write an EUI-48 or an EUI-64, as octets or, by `read_u64` and `write_parts`, as a `u64`; option `width` |
 | `Sink` | Where a format writes: a `String` or a `Vec<u8>` |
-| `HostName`, `HostNameFormat` and builder | A name with its `ascii()` and `unicode()` forms, written as its U-labels; option `allow_idn` |
+| `HostName`, `HostNameFormat` and builder | A name with its `ascii()` and `unicode()` forms, written as its U-labels; option `refuse_idn` |
 | `Host`, `HostFormat`, `HostParts` | A name or an address, read and written by the one format, which has no option; its parts, as a value function is handed them |
-| `HostPort`, `HostPortFormat` and builder | A host with an optional port; options `allow_idn`, `allow_no_port`, `min_port`, `max_port` |
+| `HostPort`, `HostPortFormat` and builder | A host with an optional port; options `refuse_idn`, `refuse_no_port`, `min_port`, `max_port` |
 | `Mailbox`, `MailboxFormat` and builder | A local part and a domain, written as read; options `allow_dot_atom_domain`, `allow_internationalized`, `min_length`, `max_length` |
-| `Iri`, `IriFormat` and builder, `IriGrammar`, `IriParts` | A URI or IRI reference, written as read; options `grammar`, `min_length`, `max_length`, `allow_relative`, `schemes`, `allow_fragment`; where its parts stand |
+| `Iri`, `IriFormat` and builder, `IriGrammar`, `IriParts` | A URI or IRI reference, written as read; options `grammar`, `min_length`, `max_length`, `refuse_relative`, `schemes`, `refuse_fragment`; where its parts stand |
 | `UriTemplate`, `UriTemplateFormat` and builder, `Value`, `Variables` | A template, its variables and `expand`, written as read; options `min_length`, `max_length`, `max_level` |
 | `decode_punycode`, `encode_punycode` | RFC 3492 |
 | `idna_property`, `IdnaProperty`, `idna_unicode_version` | A code point's IDNA2008 property, and the Unicode version it comes from |
 | `idna_character_violation`, `idna_has_right_to_left`, `idna_bidi_violation`, `IdnaBidiRule` | The place, in bytes, of the first character of a label that RFC 5892 does not permit; whether RFC 5893's Bidi rule applies to it; and the first of its six conditions that it breaks |
 | `BuildError` | Options that make no format |
-| the `*Error`, `*Reason`, `*Constraint` types | A refusal: `Syntax { reason, index }`, `Constraint { constraint }`, a length's `Length { constraint, count, bound }` of a reference, a mailbox and a URI Template, a bound's `Bound { constraint, bound }` of a network, a host and port and a template; of a network, `HostBits`; of a reference's option, `Constraint { constraint, scheme_end }`; of Punycode, `Limit { limit, bound, index }`; of a write, `Unwritable { reason }` |
+| the `*Error`, `*Reason`, `*Constraint` types | A refusal: `Syntax { reason, index }`, of the grammar and of the four `refuse_` options, `Constraint { constraint }`, a length's `Length { constraint, count, bound }` of a reference, a mailbox and a URI Template, a bound's `Bound { constraint, bound }` of a network, a host and port and a template; of a network, `HostBits`; of a reference's option, `Constraint { constraint, scheme_end }`; of Punycode, `Limit { limit, bound, index }`; of a write, `Unwritable { reason }` |
 | `UnwritableReason` | Why a value is not written: an EUI wider than the format's, or a prefix length wider than the address |
 
 A text is anything that gives its bytes (`T: AsRef<[u8]> + ?Sized`), and an index counts bytes. The
@@ -133,13 +133,26 @@ that matches every one keeps a default arm. The formats of a family of options a
 made of the same options once resolved are equal, and a setter at its default is the same as one
 left out.
 
+Four options narrow what the grammar reads, each false where unset: `refuse_idn` of a host name and
+of a host and port, `refuse_no_port` of a host and port, and `refuse_relative` and
+`refuse_fragment` of a reference. They break no constraint: a text one refuses is a `Syntax`
+refusal with a reason and an index, in its place in the format's order. `refuse_idn` refuses a
+label that begins `xn--`, in any case, or holds a character beyond ASCII, as
+`INTERNATIONALIZED_LABEL` at the label's start, before IDNA's rules judge it, and a host and port
+carries it as `HOST`; `refuse_no_port` refuses no port, or an empty one, as `MISSING_PORT` at the
+text's length; `refuse_relative` a reference with no scheme as `MISSING_SCHEME` at 0, and
+`refuse_fragment` one with a fragment as `FRAGMENT` at the first `#`. Each comes after the length
+and before every other option.
+
 A format reads a text and writes a value under the same options. `read` answers the value,
 `read_str` the text as given, borrowed, and `read_value` hands the value's parts to a function;
 `try_read`, `try_read_str` and `try_read_value` answer `None` and make no error, and `is_valid`
 answers whether. `write` appends the value's text to a `String` or a `Vec<u8>`, `write_parts`
 appends the text of its parts and `write_str` a text as given, each refusing what the format's read
-refuses, with the same error, and writing nothing then; `is_writable`, `is_writable_parts` and
-`is_writable_str` answer whether. A caller's own error is made with `map_err`.
+refuses, with the same error, and writing nothing then; but a value is no text, so `write` names no
+index for a reason of `refuse_idn` or `refuse_no_port`, nor `write_parts` for `refuse_no_port`;
+`is_writable`, `is_writable_parts` and `is_writable_str` answer whether. A caller's own error is
+made with `map_err`.
 
 Each write chooses one spelling. An address, a network and an EUI are spelled as above. A host
 name is its U-label form in lower case, a host the same or an address unbracketed, and a host and
@@ -181,6 +194,13 @@ Every read is a call on a format, which writes too. Punycode's two functions are
 | `HostPort::parse(text)`, `HostPort::is_valid(text)` | `HostPortFormat::STANDARD.read(text)`, `HostPortFormat::STANDARD.is_valid(text)` |
 | `HostPortParser` and its builder, `ANY`, `parse`, `is_valid` | `HostPortFormat` and its builder, `STANDARD`, `read`, `is_valid` |
 | `HostPortParserError::Constraint { constraint: MinPort }`, `MaxPort` | `HostPortParserError::Bound { constraint, bound }`, with the option's figure |
+| `allow_idn(false)` of a host name or a host and port, `allow_no_port(false)`, `allow_relative(false)`, `allow_fragment(false)` | `refuse_idn(true)`, `refuse_no_port(true)`, `refuse_relative(true)`, `refuse_fragment(true)`; `allow_x(true)` is the default, and goes |
+| `allow_idn()`, `allow_no_port()`, `allow_relative()`, `allow_fragment()` | `!refuse_idn()`, `!refuse_no_port()`, `!refuse_relative()`, `!refuse_fragment()` |
+| `HostNameParserError::Constraint { constraint: AllowIdn }`, and `HostNameConstraint` | `HostNameParserError::Syntax { reason: HostNameReason::InternationalizedLabel, index }`, at the label's start; `HostNameConstraint` is gone |
+| `HostPortParserError::Constraint { constraint: AllowIdn }` | `HostPortParserError::Syntax { reason: HostPortReason::Host(HostReason::InternationalizedLabel), index }`, at the label's start |
+| `HostPortParserError::Constraint { constraint: AllowNoPort }` | `HostPortParserError::Syntax { reason: HostPortReason::MissingPort, index }`, at the text's length |
+| `IriParserError::Constraint { constraint: AllowRelative, .. }` | `IriParserError::Syntax { reason: IriReason::MissingScheme, index: 0 }` |
+| `IriParserError::Constraint { constraint: AllowFragment, .. }` | `IriParserError::Syntax { reason: IriReason::Fragment, index }`, at the first `#` |
 | `Mailbox::parse(text)`, `Mailbox::is_valid(text)` | `MailboxFormat::STANDARD.read(text)`, `MailboxFormat::STANDARD.is_valid(text)` |
 | `MailboxParser` and its builder, `ANY`, `parse`, `is_valid` | `MailboxFormat` and its builder, `STANDARD`, `read`, `is_valid`; `min_length` and `max_length` take a `u64` |
 | `MailboxParserError::Constraint { constraint, bound }` | `MailboxParserError::Length { constraint, count, bound }`, with the text's count of code points |
@@ -245,7 +265,8 @@ text is read no further than its limit allows, which ltr8-unicode-units decides.
   `Constraint`, `Length` of a reference, a mailbox and a template, `Bound` of a network, a host and
   port and a template, for a network `HostBits`, for Punycode `Limit`, and for a format's write
   `Unwritable`), and `#[non_exhaustive]`: a later version may add a kind, so a `match` on it keeps
-  an arm for the rest. `HostError` has one kind, and `EuiError` two, `Syntax` and `Unwritable`.
+  an arm for the rest. `HostError` and `HostNameParserError` have one kind, `Syntax`, and
+  `EuiError` two, `Syntax` and `Unwritable`.
 - **A host and port** is bounded by its host, as a host name is. A port's digits are not bounded,
   and leading zeros are read as the number: `a:00000001` is port 1, and so is the same with a
   million zeros.
@@ -281,9 +302,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## What the suite runs
 
-9,102 cases in 41 files: 8,956 run, of which 7,812 pass and 1,144 are asked nothing by a stated
-cause, and 146 are skipped for a capability the port lacks.
-A Rust `str` holds no lone surrogate, so the 121 cases of `lone_surrogates` are skipped, the 5 of
+9,493 cases in 41 files: 9,345 run, of which 8,097 pass and 1,248 are asked nothing by a stated
+cause, and 148 are skipped for a capability the port lacks.
+A Rust `str` holds no lone surrogate, so the 123 cases of `lone_surrogates` are skipped, the 5 of
 `NOT_UNICODE` among them, and so are the 25 of `other_family_network`, whose `within` or
 `excluding` names a network of the other family, which an option of an `Ipv4Network` or an
 `Ipv6Network` does not hold. 20 cases state an option that no Rust type holds (a figure below 0,
@@ -292,7 +313,7 @@ them and counts them as held by no format. The cases of `octets` run, since a re
 
 The value of a mailbox, a reference and a template is its text: the run reads each case's text by
 the widest format of its type, whose every option admits what it can, and writes the value under
-the case's options, which must append the text or refuse it as the read does. 1,124 of those
+the case's options, which must append the text or refuse it as the read does. 1,228 of those
 texts are refused by the widest format, and so by every format of the type, and give no value to
 write. The value's own writer, `to_string`, is held to no option, and is asked of no text that the
 case's format refuses. A network's text is the write that the value cases of `cidr4` and `cidr6`

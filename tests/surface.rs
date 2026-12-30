@@ -10,13 +10,13 @@ use std::str::FromStr;
 use ltr8_internet::{
     AddressConstraint, AddressParserError, AddressReason, BuildError, EuiError, EuiFormat,
     EuiFormatBuilder, EuiReason, EuiWidth, ExpansionError, ExpansionReason, Host, HostError,
-    HostFormat, HostKind, HostName, HostNameConstraint, HostNameFormat, HostNameFormatBuilder,
-    HostNameParserError, HostNameReason, HostParts, HostPort, HostPortConstraint, HostPortFormat,
-    HostPortFormatBuilder, HostPortParserError, HostPortReason, HostReason, IdnaProperty,
-    Ipv4AddressFormat, Ipv4AddressFormatBuilder, Ipv4Network, Ipv4NetworkFormat,
-    Ipv4NetworkFormatBuilder, Ipv6AddressFormat, Ipv6AddressFormatBuilder, Ipv6Network,
-    Ipv6NetworkFormat, Ipv6NetworkFormatBuilder, Iri, IriConstraint, IriFormat, IriFormatBuilder,
-    IriGrammar, IriParserError, IriParts, IriReason, Mailbox, MailboxConstraint, MailboxFormat,
+    HostFormat, HostKind, HostName, HostNameFormat, HostNameFormatBuilder, HostNameParserError,
+    HostNameReason, HostParts, HostPort, HostPortConstraint, HostPortFormat, HostPortFormatBuilder,
+    HostPortParserError, HostPortReason, HostReason, IdnaProperty, Ipv4AddressFormat,
+    Ipv4AddressFormatBuilder, Ipv4Network, Ipv4NetworkFormat, Ipv4NetworkFormatBuilder,
+    Ipv6AddressFormat, Ipv6AddressFormatBuilder, Ipv6Network, Ipv6NetworkFormat,
+    Ipv6NetworkFormatBuilder, Iri, IriConstraint, IriFormat, IriFormatBuilder, IriGrammar,
+    IriParserError, IriParts, IriReason, Mailbox, MailboxConstraint, MailboxFormat,
     MailboxFormatBuilder, MailboxParserError, MailboxReason, NetworkConstraint, NetworkParserError,
     NetworkReason, PrefixLengthError, PunycodeError, PunycodeReason, UnwritableReason, UriTemplate,
     UriTemplateConstraint, UriTemplateFormat, UriTemplateFormatBuilder, UriTemplateParserError,
@@ -85,7 +85,6 @@ fn every_refusal_and_reason_is_copy_eq_and_hash() {
     copy_eq_hash::<UnwritableReason>();
     copy_eq_hash::<HostNameParserError>();
     copy_eq_hash::<HostNameReason>();
-    copy_eq_hash::<HostNameConstraint>();
     copy_eq_hash::<HostError>();
     copy_eq_hash::<HostReason>();
     copy_eq_hash::<HostPortParserError>();
@@ -293,7 +292,7 @@ fn a_format_of_no_list_is_a_constant() {
         HostPortFormat::builder()
             .min_port(1)
             .max_port(2)
-            .allow_no_port(false)
+            .refuse_no_port(true)
     };
     assert!(built.build().is_ok());
 }
