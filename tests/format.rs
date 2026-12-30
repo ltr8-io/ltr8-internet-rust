@@ -964,21 +964,9 @@ fn a_value_function_of_a_name_or_a_reference_is_handed_its_parts_once() {
 /// leaves the sink as it was.
 #[test]
 fn a_refused_write_of_a_name_or_a_reference_writes_nothing_and_answers_as_the_read() {
-    fn kept<E: PartialEq + core::fmt::Debug>(
-        write: impl Fn(&mut String) -> Result<(), E>,
-        read: Result<(), E>,
-    ) -> Result<(), E> {
-        let mut sink = String::from("kept");
-        let wrote = write(&mut sink);
-        assert_eq!(wrote, read);
-        if wrote.is_err() {
-            assert_eq!(sink, "kept");
-        }
-        wrote
-    }
     // A name of a U-label, read where it is read and written where it is refused: the write
-    // refuses it for the read's reason, and names no index, since a value is no text. A name
-    // read from its A-labels is written as its U-labels, and refused alike.
+    // refuses it as the read of the text it would have appended, its U-labels, index and all. A
+    // name read from its A-labels is written as its U-labels, and refused alike.
     let ascii = HostNameFormat::builder().refuse_idn(true).build().unwrap();
     for spelling in ["b\u{fc}cher.example", "XN--BCHER-KVA.example"] {
         let name: HostName = spelling.parse().unwrap();
@@ -991,12 +979,12 @@ fn a_refused_write_of_a_name_or_a_reference_writes_nothing_and_answers_as_the_re
                 ..
             })
         ));
-        let wrote = kept_unplaced(|sink| ascii.write(sink, &name), read);
+        let wrote = kept(|sink| ascii.write(sink, &name), read);
         assert!(matches!(
             wrote,
             Err(HostNameParserError::Syntax {
                 reason: HostNameReason::InternationalizedLabel,
-                index: None,
+                index: Some(0),
                 ..
             })
         ));
@@ -1023,16 +1011,21 @@ fn a_refused_write_of_a_name_or_a_reference_writes_nothing_and_answers_as_the_re
             "[::1]:2001",
             Some("Bound { constraint: MaxPort, bound: 2000 }"),
         ),
-        ("a", Some("Syntax { reason: MissingPort, index: None }")),
-        ("a:", Some("Syntax { reason: MissingPort, index: None }")),
-        ("[::1]", Some("Syntax { reason: MissingPort, index: None }")),
+        // The text written is `a`, of no `:`, so its length is 1 where the read of `a:` says 2.
+        ("a", Some("Syntax { reason: MissingPort, index: Some(1) }")),
+        ("a:", Some("Syntax { reason: MissingPort, index: Some(1) }")),
+        (
+            "[::1]",
+            Some("Syntax { reason: MissingPort, index: Some(5) }"),
+        ),
         ("a:1500", None),
     ] {
         let host_port: HostPort = text.parse().unwrap();
-        let read = ports.read(text).map(|_| ());
-        let wrote = kept_unplaced(|sink| ports.write(sink, &host_port), read);
+        let written = host_port.to_string();
+        let read = ports.read(written.as_str()).map(|_| ());
+        let wrote = kept(|sink| ports.write(sink, &host_port), read);
         assert_eq!(wrote.err().map(|e| format!("{e:?}")).as_deref(), error);
-        let by_parts = kept_unplaced(
+        let by_parts = kept(
             |sink| ports.write_parts(sink, parts_of(host_port.host()), host_port.port()),
             wrote,
         );
@@ -1095,8 +1088,9 @@ fn a_refused_write_of_a_name_or_a_reference_writes_nothing_and_answers_as_the_re
         ));
     }
     assert!(sink.is_empty());
-    // A value's host that is a name of an A-label is refused for the read's reason, with no index,
-    // before its port's absence; an address is no name.
+    // A value's host that is a name of an A-label is refused as the read of its U-labels, at the
+    // label's start, before its port's absence, at the length of the text written; an address is
+    // no name.
     let both = HostPortFormat::builder()
         .refuse_idn(true)
         .refuse_no_port(true)
@@ -1104,21 +1098,22 @@ fn a_refused_write_of_a_name_or_a_reference_writes_nothing_and_answers_as_the_re
         .unwrap();
     for (text, error) in [
         (
-            "xn--bcher-kva.example",
-            "Syntax { reason: Host(InternationalizedLabel), index: None }",
+            "a.xn--bcher-kva.example",
+            "Syntax { reason: Host(InternationalizedLabel), index: Some(2) }",
         ),
         (
             "xn--bcher-kva.example:1",
-            "Syntax { reason: Host(InternationalizedLabel), index: None }",
+            "Syntax { reason: Host(InternationalizedLabel), index: Some(0) }",
         ),
-        ("example", "Syntax { reason: MissingPort, index: None }"),
-        ("[::1]", "Syntax { reason: MissingPort, index: None }"),
-        ("1.2.3.4:", "Syntax { reason: MissingPort, index: None }"),
+        ("example", "Syntax { reason: MissingPort, index: Some(7) }"),
+        ("[::1]", "Syntax { reason: MissingPort, index: Some(5) }"),
+        ("1.2.3.4:", "Syntax { reason: MissingPort, index: Some(7) }"),
     ] {
         let host_port: HostPort = text.parse().unwrap();
-        let wrote = kept_unplaced(
+        let written = host_port.to_string();
+        let wrote = kept(
             |sink| both.write(sink, &host_port),
-            both.read(text).map(|_| ()),
+            both.read(written.as_str()).map(|_| ()),
         );
         assert_eq!(format!("{:?}", wrote.unwrap_err()), error, "{text}");
         assert!(!both.is_writable(&host_port));
@@ -1242,27 +1237,15 @@ fn ascii_ports() -> HostPortFormat {
     HostPortFormat::builder().refuse_idn(true).build().unwrap()
 }
 
-/// An answer as it is shown, but that a syntax refusal's index is none.
-fn unplaced(answer: &impl core::fmt::Debug) -> String {
-    let shown = format!("{answer:?}");
-    match shown.find("index: Some(") {
-        Some(at) => {
-            let end = at + shown[at..].find(')').unwrap() + 1;
-            format!("{}index: None{}", &shown[..at], &shown[end..])
-        }
-        None => shown,
-    }
-}
-
-/// What a write of a value answers where it refuses: the read's refusal of its text, but that a
-/// syntax refusal names no index, since a value is no text. Nothing is appended.
-fn kept_unplaced<E: core::fmt::Debug>(
+/// What a refused write answers: the read's refusal of the text it would have appended, the same
+/// reason and the same index into that text. Nothing is appended.
+fn kept<E: PartialEq + core::fmt::Debug>(
     write: impl Fn(&mut String) -> Result<(), E>,
     read: Result<(), E>,
 ) -> Result<(), E> {
     let mut sink = String::from("kept");
     let wrote = write(&mut sink);
-    assert_eq!(format!("{wrote:?}"), unplaced(&read));
+    assert_eq!(wrote, read);
     if wrote.is_err() {
         assert_eq!(sink, "kept");
     }
@@ -2409,7 +2392,7 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
             None,
             None,
             "b\u{fc}cher.example",
-            "Syntax { reason: Host(InternationalizedLabel), index: None }",
+            "Syntax { reason: Host(InternationalizedLabel), index: Some(0) }",
         ),
         (
             "writing-options.host-port.52",
@@ -2418,7 +2401,7 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
             None,
             None,
             "example.com",
-            "Syntax { reason: MissingPort, index: None }",
+            "Syntax { reason: MissingPort, index: Some(11) }",
         ),
         (
             "writing-options.host-port.53",
@@ -2427,7 +2410,7 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
             None,
             None,
             "b\u{fc}cher.example:80",
-            "Syntax { reason: Host(InternationalizedLabel), index: None }",
+            "Syntax { reason: Host(InternationalizedLabel), index: Some(0) }",
         ),
         (
             "writing-options.host-port.54",
@@ -2436,7 +2419,7 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
             Some(1024),
             None,
             "b\u{fc}cher.example:80",
-            "Syntax { reason: Host(InternationalizedLabel), index: None }",
+            "Syntax { reason: Host(InternationalizedLabel), index: Some(0) }",
         ),
         (
             "writing-options.host-port.55",
@@ -2454,7 +2437,7 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
             Some(1024),
             None,
             "b\u{fc}cher.example",
-            "Syntax { reason: Host(InternationalizedLabel), index: None }",
+            "Syntax { reason: Host(InternationalizedLabel), index: Some(0) }",
         ),
         (
             "writing-options.host-port.57",
@@ -2463,7 +2446,7 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
             None,
             Some(1023),
             "example.com",
-            "Syntax { reason: MissingPort, index: None }",
+            "Syntax { reason: MissingPort, index: Some(11) }",
         ),
         (
             "writing-options.host-port.58",
@@ -2481,7 +2464,7 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
             Some(1024),
             Some(8080),
             "b\u{fc}cher.example",
-            "Syntax { reason: Host(InternationalizedLabel), index: None }",
+            "Syntax { reason: Host(InternationalizedLabel), index: Some(0) }",
         ),
         (
             "writing-options.host-port.61",
@@ -2490,7 +2473,7 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
             Some(1024),
             Some(8080),
             "example.com",
-            "Syntax { reason: MissingPort, index: None }",
+            "Syntax { reason: MissingPort, index: Some(11) }",
         ),
         (
             "writing-options.host-port.62",
@@ -2517,7 +2500,7 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
             Some(1024),
             Some(8080),
             "b\u{fc}cher.example:9000",
-            "Syntax { reason: Host(InternationalizedLabel), index: None }",
+            "Syntax { reason: Host(InternationalizedLabel), index: Some(0) }",
         ),
     ];
     for &(id, idn, no_port, min, max, text, error) in cases {
@@ -2533,21 +2516,19 @@ fn a_write_of_a_host_and_port_judges_the_options_in_the_order_of_the_read() {
         let format = builder.build().unwrap();
         let value = HostPortFormat::STANDARD.read(text).unwrap();
         let mut sink = String::from("kept");
-        let wrote = kept_unplaced(
+        // Each text here is the one the write would append, so the write is refused as its read.
+        assert_eq!(value.to_string(), text, "{id}");
+        let wrote = kept(
             |sink| format.write(sink, &value),
             format.read(text).map(|_| ()),
         )
         .unwrap_err();
         assert_eq!(format!("{wrote:?}"), error, "{id}");
-        // A name's text given as parts is judged as a text, so its refusal is the read's, index
-        // and all, at the label's place in the name's text.
+        // A name's text given as parts is judged as a text, and its U-labels are the text written,
+        // so its refusal is the same, index and all.
         let parts = parts_of(value.host());
         let by_parts = format.write_parts(&mut sink, parts, value.port());
-        assert_eq!(
-            unplaced(&by_parts),
-            format!("{:?}", Err::<(), _>(wrote)),
-            "{id}"
-        );
+        assert_eq!(by_parts, Err(wrote), "{id}");
         assert_eq!(
             format.write_str(&mut sink, text),
             format.read(text).map(|_| ()),
@@ -2870,4 +2851,121 @@ fn the_four_options_refuse_as_syntax_in_the_order_of_the_reasons() {
             ..
         })
     ));
+}
+
+/// A write of a value, and of a host and port's parts, refused for a reason a read gives, is
+/// refused as the read of the text it would have appended: the same reason, the same index into
+/// that text, and the same cause. The index and the text are a pair: under `refuse_idn` it is the
+/// start of a label of that text that the option refuses, and under `refuse_no_port` its length.
+/// No case of the suite compares a write's index, so this holds it.
+#[test]
+fn a_write_of_a_value_is_refused_as_the_read_of_the_text_it_would_have_written() {
+    let names = [
+        "b\u{fc}cher.example",
+        "XN--BCHER-KVA.example",
+        "a.b\u{fc}cher.example",
+        "a.Xn--Bcher-Kva.example",
+        "Ab.c.xn--bcher-kva.b\u{fc}cher",
+        "\u{e9}.\u{e9}",
+        "EXAMPLE.com",
+        "a",
+    ];
+    let ascii = HostNameFormat::builder().refuse_idn(true).build().unwrap();
+    let mut refused = 0;
+    for text in names {
+        let name: HostName = text.parse().unwrap();
+        let mut written = String::new();
+        HostNameFormat::STANDARD.write(&mut written, &name).unwrap();
+        let wrote = kept(
+            |sink| ascii.write(sink, &name),
+            ascii.read(written.as_str()).map(|_| ()),
+        );
+        if let Err(HostNameParserError::Syntax { reason, index, .. }) = wrote {
+            assert_eq!(reason, HostNameReason::InternationalizedLabel, "{text}");
+            let at = index.expect("the write names the label's place");
+            assert!(at == 0 || written.as_bytes()[at - 1] == b'.', "{text}");
+            let label = written[at..].split('.').next().unwrap();
+            assert!(
+                !label.is_ascii() || label.to_ascii_lowercase().starts_with("xn--"),
+                "{text}"
+            );
+            assert!(
+                written[..at].split('.').all(str::is_ascii),
+                "{text}: an earlier label"
+            );
+            refused += 1;
+        }
+    }
+    assert_eq!(refused, 6);
+    let hosts = [
+        "b\u{fc}cher.example",
+        "b\u{fc}cher.example:",
+        "b\u{fc}cher.example:80",
+        "a.XN--BCHER-KVA.example:80",
+        "a.b\u{fc}cher.example",
+        "EXAMPLE.com",
+        "example.com:",
+        "example.com:80",
+        "1.2.3.4",
+        "1.2.3.4:",
+        "[::1]",
+        "[2001:DB8::1]:",
+        "[2001:db8::1]:443",
+    ];
+    let mut refused = [0; 2];
+    for (idn, no_port) in [(true, false), (false, true), (true, true)] {
+        let format = HostPortFormat::builder()
+            .refuse_idn(idn)
+            .refuse_no_port(no_port)
+            .build()
+            .unwrap();
+        for text in hosts {
+            let value: HostPort = text.parse().unwrap();
+            let mut written = String::new();
+            HostPortFormat::STANDARD
+                .write(&mut written, &value)
+                .unwrap();
+            let read = format.read(written.as_str()).map(|_| ());
+            let wrote = kept(|sink| format.write(sink, &value), read);
+            // A name's text given as parts is its U-labels, and written as given.
+            let parts = parts_of(value.host());
+            let mut by_parts_written = String::new();
+            HostPortFormat::STANDARD
+                .write_parts(&mut by_parts_written, parts, value.port())
+                .unwrap();
+            assert_eq!(by_parts_written, written, "{text}");
+            assert_eq!(
+                kept(|sink| format.write_parts(sink, parts, value.port()), read),
+                wrote,
+                "{text}"
+            );
+            match wrote {
+                Ok(()) => {}
+                Err(HostPortParserError::Syntax {
+                    reason: HostPortReason::Host(HostReason::InternationalizedLabel),
+                    index,
+                    ..
+                }) => {
+                    let at = index.expect("the write names the label's place");
+                    let label = written[at..].split(['.', ':']).next().unwrap();
+                    assert!(at == 0 || written.as_bytes()[at - 1] == b'.', "{text}");
+                    assert!(!label.is_ascii(), "{text}");
+                    refused[0] += 1;
+                }
+                Err(HostPortParserError::Syntax {
+                    reason: HostPortReason::MissingPort,
+                    index,
+                    ..
+                }) => {
+                    assert_eq!(index, Some(written.len()), "{text}");
+                    assert!(!written.ends_with(':'), "{text}");
+                    refused[1] += 1;
+                }
+                Err(other) => panic!("{text}: {other:?}"),
+            }
+        }
+    }
+    // Five hosts are internationalized names, under two formats; nine have no port, six of them
+    // no such name.
+    assert_eq!(refused, [10, 15]);
 }

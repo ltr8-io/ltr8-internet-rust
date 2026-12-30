@@ -105,8 +105,9 @@ pub enum HostNameParserError {
     Syntax {
         /// What is wrong.
         reason: HostNameReason,
-        /// Where, in bytes from the start of the text given. `NAME_TOO_LONG` has none, and nor
-        /// does the refusal of a write of a name, which is no text.
+        /// Where, in bytes from the start of the text given. `NAME_TOO_LONG` has none. A write of
+        /// a name is refused as the read of the text it would have appended, its U-labels, and the
+        /// index is into that text.
         index: Option<usize>,
     },
 }
@@ -571,13 +572,21 @@ impl HostNameFormat {
         HostNameParserError::Syntax { reason, index }
     }
 
-    /// The refusal of a write of a name, which a read of its text gives too: a name written is its
-    /// U-labels, whatever spelling it was read from. It names no index, since a name is no text.
-    fn held(&self, internationalized: bool) -> Result<(), Fault> {
-        if internationalized && self.refuse_idn {
-            return Err((HostNameReason::InternationalizedLabel, None));
+    /// Whether the options refuse a write of a name: a name written is its U-labels, whatever
+    /// spelling it was read from, so `refuse_idn` refuses one that is internationalized.
+    const fn held(&self, internationalized: bool) -> bool {
+        internationalized && self.refuse_idn
+    }
+
+    /// The refusal of a write of a name that [`held`](Self::held) refuses: the read's refusal of
+    /// the text the write would have appended, its U-labels, with the read's index into that text.
+    fn refused(&self, name: &HostName) -> HostNameParserError {
+        let text = name.unicode();
+        match self.judge(text.as_bytes(), &mut Forms::new()) {
+            Err(fault) => Self::error(fault),
+            // No name that `held` refuses reads under the same options; the reason is kept so.
+            Ok(()) => Self::error((HostNameReason::InternationalizedLabel, None)),
         }
-        Ok(())
     }
 
     /// Reads the text to a host name.
@@ -670,11 +679,13 @@ impl HostNameFormat {
     ///
     /// # Errors
     ///
-    /// `refuse_idn` refuses the name, which holds a U-label, as a read of the text written refuses
-    /// it: [`HostNameReason::InternationalizedLabel`], with no index. Nothing is appended.
+    /// `refuse_idn` refuses the name, which holds a U-label, as the read of the text the write
+    /// would have appended refuses it: [`HostNameReason::InternationalizedLabel`], with the index
+    /// of the first such label in the name's U-labels, [`HostName::unicode`]. Nothing is appended.
     pub fn write<S: Sink>(&self, sink: &mut S, name: &HostName) -> Result<(), HostNameParserError> {
-        self.held(name.is_internationalized())
-            .map_err(Self::error)?;
+        if self.held(name.is_internationalized()) {
+            return Err(self.refused(name));
+        }
         sink.append(name.unicode());
         Ok(())
     }
@@ -696,7 +707,7 @@ impl HostNameFormat {
     /// Whether [`write`](Self::write) writes the name. It spells nothing and allocates nothing.
     #[must_use]
     pub fn is_writable(&self, name: &HostName) -> bool {
-        self.held(name.is_internationalized()).is_ok()
+        !self.held(name.is_internationalized())
     }
 
     /// Whether [`write_str`](Self::write_str) writes the text, which is where

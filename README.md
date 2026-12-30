@@ -125,13 +125,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | the `*Error`, `*Reason`, `*Constraint` types | A refusal: `Syntax { reason, index }`, of the grammar and of the four `refuse_` options, `Constraint { constraint }`, a length's `Length { constraint, count, bound }` of a reference, a mailbox and a URI Template, a bound's `Bound { constraint, bound }` of a network, a host and port and a template; of a network, `HostBits`; of a reference's option, `Constraint { constraint, scheme_end }`; of Punycode, `Limit { limit, bound, index }`; of a write, `Unwritable { reason }` |
 | `UnwritableReason` | Why a value is not written: an EUI wider than the format's, or a prefix length wider than the address |
 
-A text is anything that gives its bytes (`T: AsRef<[u8]> + ?Sized`), and an index counts bytes. The
-text may be no UTF-8: an octet that is none is refused where it stands, as any other character
-that the text may not hold there is. Every reason has a stable `code()` and a `name()`, and every
-public enum is `#[non_exhaustive]`. A minor version may add a reason or a constraint; a caller
-that matches every one keeps a default arm. The formats of a family of options are values: those
-made of the same options once resolved are equal, and a setter at its default is the same as one
-left out.
+A text is anything that gives its bytes (`T: AsRef<[u8]> + ?Sized`), and an index counts bytes from
+the start of the text given. A range of a larger text is read as a slice of it, and an index of its
+read counts from the slice's start. An index that is `None` means the reason names no place, as
+`NAME_TOO_LONG`. The text may be no UTF-8: an octet that is none is refused where it stands, as any
+other character that the text may not hold there is. Every reason has a stable `code()` and a
+`name()`, and every public enum is `#[non_exhaustive]`. A minor version may add a reason or a
+constraint; a caller that matches every one keeps a default arm. The formats of a family of options
+are values: those made of the same options once resolved are equal, and a setter at its default is
+the same as one left out.
 
 Four options narrow what the grammar reads, each false where unset: `refuse_idn` of a host name and
 of a host and port, `refuse_no_port` of a host and port, and `refuse_relative` and
@@ -149,10 +151,12 @@ A format reads a text and writes a value under the same options. `read` answers 
 `try_read`, `try_read_str` and `try_read_value` answer `None` and make no error, and `is_valid`
 answers whether. `write` appends the value's text to a `String` or a `Vec<u8>`, `write_parts`
 appends the text of its parts and `write_str` a text as given, each refusing what the format's read
-refuses, with the same error, and writing nothing then; but a value is no text, so `write` names no
-index for a reason of `refuse_idn` or `refuse_no_port`, nor `write_parts` for `refuse_no_port`;
-`is_writable`, `is_writable_parts` and `is_writable_str` answer whether. A caller's own error is
-made with `map_err`.
+refuses, with the same error, and writing nothing then. A write of a value or of parts is refused as
+the read of the text it would have appended, with the read's reason and its index into that text:
+under `refuse_idn` the first internationalized label's start in a name's U-labels, and under
+`refuse_no_port` the text's length, so a host and port of `example.com` and no port is
+`MISSING_PORT` at 11. `is_writable`, `is_writable_parts` and `is_writable_str` answer whether. A
+caller's own error is made with `map_err`.
 
 Each write chooses one spelling. An address, a network and an EUI are spelled as above. A host
 name is its U-label form in lower case, a host the same or an address unbracketed, and a host and

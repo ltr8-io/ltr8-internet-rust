@@ -32,11 +32,12 @@ Five rules are the project's:
 - **The value's type is the language's, where it has one.** An address is `core::net`'s. A network,
   a name, a reference, a template and a mailbox have no type in Rust, so they are the library's.
 - **A read refuses with a typed error** that carries a stable reason and an index of bytes, or the
-  option broken, and a format's write refuses with the error its read gives, but that `write` of a
-  host name or of a host and port names no index for a reason of `refuse_idn` or `refuse_no_port`,
-  nor `write_parts` for `refuse_no_port`, since a value is no text (the write rule, below). They are
-  the contract between ports; the message is this port's own. No read panics and none returns a
-  value for a text that is wrong.
+  option broken, and a format's write refuses with the error its read gives, a write of a value or
+  of parts refused as the read of the text it would have appended, with the read's index into that
+  text (the write rule, below). The index counts bytes from the start of the text given, a slice's
+  start for a range, and `None` means the reason names no place. They are the contract between
+  ports; the message is this port's own. No read panics and none returns a value for a text that is
+  wrong.
 - **A change starts from an issue at the hub**, which a commit and a pull request name as
   `Refs ltr8-io/ltr8-internet#N` and never close. No issue is opened here.
 - **The ports agree on `MAJOR.MINOR`, and the patch is this port's own.** `Cargo.toml` holds the
@@ -198,9 +199,11 @@ Each is easy to break silently; the test that holds it is named.
   (`every_read_of_a_text_octets_and_a_slice_answers_alike`, `the_text_as_given_is_the_callers_own`).
 - **The write rule**: what a format reads it writes, by value and by parts, into a `String` and a
   `Vec<u8>`, in its one spelling, which reads back to the same value; a write refuses what the read
-  refuses, with the same error, but that a write of a value names no index for a reason of
-  `refuse_idn` or `refuse_no_port`, and a refused write appends nothing; `write_str` writes the
-  text as given where `read_str` reads it (`what_a_format_reads_it_writes`,
+  refuses, with the same error, a write of a value or of parts as the read of the text it would have
+  appended, with the index into that text
+  (`a_write_of_a_value_is_refused_as_the_read_of_the_text_it_would_have_written`), and a refused
+  write appends nothing; `write_str` writes the text as given where `read_str` reads it
+  (`what_a_format_reads_it_writes`,
   `what_a_host_name_host_mailbox_reference_or_template_format_reads_it_writes`,
   `a_refused_write_writes_nothing_and_answers_as_the_read`,
   `a_refused_write_of_a_name_or_a_reference_writes_nothing_and_answers_as_the_read`, each accepted

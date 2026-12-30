@@ -127,11 +127,12 @@ Changed:
   is `INTERNATIONALIZED_LABEL` at 0 and `bücher..a` is not `EMPTY_LABEL`; under `refuse_relative`
   `ht tp://x` is `MISSING_SCHEME` at 0, and not `COLON_IN_FIRST_SEGMENT`; a refusal of the four
   comes before `schemes`, `min_port` and `max_port`. A write is refused for the same reason, after
-  the length and before the constraints. A value is no text, so `write` of a host name or of a host
-  and port names no index for a reason of `refuse_idn` or `refuse_no_port`, nor `write_parts` for
-  `refuse_no_port`; `write_parts` names the index of `refuse_idn` within the name it is given, and a
-  reference's `write`, which writes the reference's text, names the index its read names, so `s:a#f`
-  under `refuse_fragment` is `FRAGMENT` at 3. A host name is written as its U-labels, so one with an
+  the length and before the constraints, as the read of the text it would have appended, with the
+  read's index into that text: `write` of a host name or of a host and port under `refuse_idn` at
+  the first internationalized label's start in the name's U-labels, `write` and `write_parts` of a
+  host and port under `refuse_no_port` at the text's length, so `example.com` with no port is
+  `MISSING_PORT` at 11, and a reference's `write` at the index its read names, so `s:a#f` under
+  `refuse_fragment` is `FRAGMENT` at 3. A host name is written as its U-labels, so one with an
   internationalized label is refused under `refuse_idn` whatever spelling it was read from. A caller
   moves `allow_x(false)` to `refuse_x(true)`, drops `allow_x(true)`, asks `refuse_x()` in place of
   `!allow_x()`, and matches `Syntax { reason, .. }` of the reason above in place of

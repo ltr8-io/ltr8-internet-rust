@@ -1,6 +1,7 @@
 //! A host and an optional port: RFC 3986 sections 3.2.2 and 3.2.3's `host [":" port]`, with the
 //! host as [`Host`](crate::Host) reads it.
 
+use alloc::string::String;
 use core::error::Error;
 use core::fmt::{self, Write as _};
 use core::str::FromStr;
@@ -163,13 +164,15 @@ pub enum HostPortParserError {
     ///
     /// A read gives it, and a write of a text (`write_str`) or of a name's parts, which judges the
     /// text as a read does. A write of a host and port gives it where `refuse_idn` or
-    /// `refuse_no_port` refuses the value, as a read of its text would, with no index.
+    /// `refuse_no_port` refuses the value, as the read of the text it would have appended would,
+    /// with the index into that text.
     #[non_exhaustive]
     Syntax {
         /// What is wrong.
         reason: HostPortReason,
-        /// Where, in bytes from the start of the text given. `HOST_TOO_LONG` has none, and nor
-        /// does a refusal of a write of a value, which is no text.
+        /// Where, in bytes from the start of the text given. `HOST_TOO_LONG` has none. A write is
+        /// refused as the read of the text it would have appended, and the index is into that
+        /// text.
         index: Option<usize>,
     },
     /// The port is outside a bound of the format: `min_port` or `max_port`.
@@ -353,7 +356,7 @@ enum Judged {
 ///
 /// A write spells a host and port as `Display` does: the host's text, an IPv6 address in brackets,
 /// then `:` and the port in its fewest digits where there is one. It is refused as a read of that
-/// text is, in the same order, a refusal of `refuse_idn` or `refuse_no_port` with no index. Every
+/// text is, in the same order, with the same reason and the same index into that text. Every
 /// host and port of the options has a text: an `Ipv6Addr` holds no scope, and a `u16` no port past
 /// 65,535.
 ///
@@ -446,9 +449,9 @@ impl HostPortFormat {
         }
     }
 
-    /// The refusal of a write of a host of this kind and the port, as a read of the text written
-    /// gives it: `refuse_idn`, then `refuse_no_port`, each a reason with no index, since a value is
-    /// no text, then the bounds.
+    /// The refusal of a write of a host of this kind and the port, in the order a read of the text
+    /// written gives it: `refuse_idn`, then `refuse_no_port`, then the bounds. A reason holds no
+    /// index here; [`placed`] gives it the index into the text the write would have appended.
     fn held(&self, internationalized: bool, port: Option<u16>) -> Result<(), Judged> {
         if internationalized && self.refuse_idn {
             return Err(Judged::Syntax((
@@ -459,8 +462,9 @@ impl HostPortFormat {
         self.held_port(port)
     }
 
-    /// The refusal of a port of a host read or written: under `refuse_no_port` its absence, with no
-    /// index, then the bounds. A text's read finds the absence first, at its index.
+    /// The refusal of a port of a host read or written: under `refuse_no_port` its absence, then the
+    /// bounds. A text's read finds the absence first, at its index, and a write's reason is given
+    /// its index by [`placed`].
     fn held_port(&self, port: Option<u16>) -> Result<(), Judged> {
         let Some(port) = port else {
             return if self.refuse_no_port {
@@ -592,7 +596,10 @@ impl HostPortFormat {
     /// The options refuse it, as a read of its text refuses it: under `refuse_idn` a host that is a
     /// name with an internationalized label, [`HostPortReason::Host`] of
     /// [`HostReason::InternationalizedLabel`], then under `refuse_no_port` no port,
-    /// [`HostPortReason::MissingPort`], each with no index; then a bound. Nothing is appended.
+    /// [`HostPortReason::MissingPort`]; then a bound. Each reason has the index the read of the
+    /// text the write would have appended gives, into that text: the first internationalized
+    /// label's start in the name's U-labels, and the text's length for `MissingPort`, so
+    /// `example.com` with no port is `MissingPort` at 11. Nothing is appended.
     pub fn write<S: Sink>(
         &self,
         sink: &mut S,
@@ -601,6 +608,12 @@ impl HostPortFormat {
         let internationalized =
             matches!(&host_port.host, Host::Name(name) if name.is_internationalized());
         self.held(internationalized, host_port.port)
+            .map_err(|judged| {
+                self.placed(judged, |text| {
+                    append_host(text, &host_port.host, true);
+                    append_port(text, host_port.port);
+                })
+            })
             .map_err(Self::error)?;
         append_host(sink, &host_port.host, true);
         append_port(sink, host_port.port);
@@ -618,8 +631,9 @@ impl HostPortFormat {
     /// # Errors
     ///
     /// A name's text is no host name, or one that `refuse_idn` refuses, with the host's reason and
-    /// its index into the text; then those of [`write`](Self::write) of the port. Nothing is
-    /// appended.
+    /// its index into the text; then those of [`write`](Self::write) of the port, `MissingPort` at
+    /// the length of the host's text appended. Each index is into the text the write would have
+    /// appended. Nothing is appended.
     pub fn write_parts<S: Sink>(
         &self,
         sink: &mut S,
@@ -631,16 +645,10 @@ impl HostPortFormat {
                 Self::error(Judged::Syntax(host_reason(reason, index)))
             })?;
         }
-        self.held_port(port).map_err(Self::error)?;
-        match host {
-            HostParts::Name { text, .. } => sink.append(text),
-            HostParts::Ipv4(bits) => append_address(sink, core::net::Ipv4Addr::from(bits)),
-            HostParts::Ipv6(bits) => {
-                sink.append_ascii(b'[');
-                append_address(sink, core::net::Ipv6Addr::from(bits));
-                sink.append_ascii(b']');
-            }
-        }
+        self.held_port(port)
+            .map_err(|judged| self.placed(judged, |text| append_parts(text, host)))
+            .map_err(Self::error)?;
+        append_parts(sink, host);
         append_port(sink, port);
         Ok(())
     }
@@ -683,6 +691,37 @@ impl HostPortFormat {
     #[must_use]
     pub fn is_writable_str(&self, text: &str) -> bool {
         self.is_valid(text)
+    }
+}
+
+impl HostPortFormat {
+    /// A write's refusal for a reason, as the read of the text the write would have appended gives
+    /// it, with the read's index into that text; a bound is kept as it is. The text is spelled only
+    /// for a refusal.
+    fn placed(&self, judged: Judged, spell: impl FnOnce(&mut String)) -> Judged {
+        let Judged::Syntax(fault) = judged else {
+            return judged;
+        };
+        let mut text = String::new();
+        spell(&mut text);
+        match self.judge(text.as_bytes(), &mut Forms::new()) {
+            Err(read) => read,
+            // No host and port that `held` refuses reads under the same options; the reason is kept.
+            Ok(_) => Judged::Syntax(fault),
+        }
+    }
+}
+
+/// Appends a host of these parts as [`HostPortFormat::write_parts`] does.
+fn append_parts<S: Sink>(sink: &mut S, host: HostParts<'_>) {
+    match host {
+        HostParts::Name { text, .. } => sink.append(text),
+        HostParts::Ipv4(bits) => append_address(sink, core::net::Ipv4Addr::from(bits)),
+        HostParts::Ipv6(bits) => {
+            sink.append_ascii(b'[');
+            append_address(sink, core::net::Ipv6Addr::from(bits));
+            sink.append_ascii(b']');
+        }
     }
 }
 
