@@ -10,9 +10,6 @@ same options (Refs ltr8-io/ltr8-io-standards#99): of an address, a network and a
 host name, a host, a host and port, a mailbox, a reference and a URI Template. The Punycode reads
 are unchanged. Each break below is against 1.0.0.
 
-The tests read the hub's suite at version 3 of the case format, through the reader the Rust ports
-share. The published crate is unchanged by it.
-
 Removed:
 
 - `parse_ipv4`, `parse_ipv6`, `is_ipv4` and `is_ipv6`.
@@ -147,8 +144,6 @@ Changed:
   Every text is read as before, and refused for the same reason at the same index.
 - `Ipv4Network::parse`, `Ipv6Network::parse`, `is_valid` and `FromStr` stay, and admit host bits
   as they did.
-- The hub's suite is pinned at fca64b706fdaf8c5b3fdce305d3dceefcd1a6006, which states the four
-  `refuse_` options (ltr8-io/ltr8-internet#94).
 
 ## 1.0.0 - 2026-12-17
 
