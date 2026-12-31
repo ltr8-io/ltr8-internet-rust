@@ -3,7 +3,7 @@
 What each version of `ltr8-internet` changed. Its `MAJOR.MINOR` is the project's, the same in every
 port; its patch is this port's own.
 
-## Unreleased
+## 1.1.0 - YYYY-MM-DD
 
 Every parser is replaced by a format, one value that reads a text and writes a value under the
 same options (Refs ltr8-io/ltr8-io-standards#99): of an address, a network and an EUI, and of a
